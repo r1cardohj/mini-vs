@@ -1,0 +1,19 @@
+{
+  "name": "mini-vs",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@pywing/api": "0.1.0-rc.1",
+    "monaco-editor": "0.52.2"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5"
+  },
+  "description": "Mini code editor with a file tree and Monaco built on pywing 0.1.0rc1"
+}

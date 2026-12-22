@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>mini-VS</title>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <div class="workbench">
+        <aside class="sidebar" id="sidebar">
+          <div class="sidebar-header">
+            <span>EXPLORER</span>
+            <div class="icon-actions">
+              <button class="icon-btn" id="btn-new-file" title="New File">＋</button>
+              <button class="icon-btn" id="btn-new-folder" title="New Folder">▣</button>
+              <button class="icon-btn" id="btn-refresh-tree" title="Refresh">⟳</button>
+            </div>
+          </div>
+          <div id="tree-empty" class="tree-empty">
+            <p>No folder open</p>
+            <button class="primary-btn" id="btn-open-folder">Open Folder</button>
+          </div>
+          <div id="tree-wrap" class="tree-wrap hidden">
+            <div class="tree-root-title" id="tree-root-title"></div>
+            <div id="tree"></div>
+          </div>
+        </aside>
+
+        <main class="editor-area">
+          <div class="editor-host-wrap">
+            <div class="editor-host" id="editor-host"></div>
+            <div class="welcome" id="welcome">
+              <div class="welcome-inner">
+                <div class="welcome-logo">mini-VS</div>
+                <p class="welcome-tagline">File tree · Monaco editor · Python backend</p>
+                <div class="welcome-actions">
+                  <button class="link-action" id="welcome-open-folder">Open Folder…</button>
+                  <button class="link-action" id="welcome-open-file">Open File…</button>
+                </div>
+                <p class="welcome-meta" id="welcome-meta">Connecting to Python bridge…</p>
+              </div>
+            </div>
+          </div>
+          <footer class="status-bar">
+            <div class="status-left">
+              <span id="status-file">No file open</span>
+              <span class="sep">·</span>
+              <span id="status-msg">Ready</span>
+            </div>
+            <div class="status-right">
+              <span id="status-pos">Ln 1, Col 1</span>
+              <span>Spaces: 4</span>
+              <span id="status-lang">Plain Text</span>
+            </div>
+          </footer>
+        </main>
+      </div>
+    </div>
+
+    <div class="context-menu hidden" id="context-menu"></div>
+
+    <div class="modal-backdrop hidden" id="quick-open">
+      <div class="quick-open-box">
+        <input type="text" id="quick-open-input" class="quick-input" placeholder="Type a file name to open (type > for commands)" spellcheck="false" />
+        <div class="quick-list" id="quick-open-list"></div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop prompt-modal-center hidden" id="prompt-modal">
+      <div class="prompt-box">
+        <h3 id="prompt-title">Input</h3>
+        <input type="text" id="prompt-input" class="text-input wide" spellcheck="false" />
+        <div class="modal-buttons">
+          <button class="secondary-btn" id="prompt-cancel">Cancel</button>
+          <button class="primary-btn" id="prompt-ok">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast-container" id="toast-container"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

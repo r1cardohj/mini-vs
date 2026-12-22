@@ -1,0 +1,54 @@
+[app]
+name = "mini-vs"
+entry = "src-pywing/main.py"
+title = "mini-VS"
+width = 1360
+height = 860
+url = "pywing://localhost/"
+
+[plugins]
+dialogs = true
+clipboard = true
+
+# Remote pages are denied unless listed. A listed origin is trusted like the
+# app frontend and can call every registered Python command.
+# [security]
+# remote_origins = ["https://app.example.com"]
+
+[build]
+output = "dist"
+files = ["pywing.toml", "src-pywing/**", "dist-frontend/**"]
+frontend_dir = "src"
+frontend_dist = "dist-frontend"
+dev_url = "http://127.0.0.1:5173"
+before_dev_command = "npm run dev"
+before_build_command = "npm run build"
+
+# Bundle format: "dir", "app", "dmg", "zip", or "installer".
+# "app" and "dmg" are macOS only; "zip" is macOS/Windows; "installer" is
+# Windows only.
+bundle = "dir"
+# Company/publisher shown in Windows exe metadata and the installer.
+# publisher = "Your Company"
+
+# macOS code signing and notarization for app/dmg/zip bundles.
+sign = false
+# signing_identity = "Developer ID Application: Your Name (TEAMID)"
+# hardened_runtime defaults to true for named identities, false for ad-hoc.
+# entitlements = "build/entitlements.plist"
+notarize = false
+# notarize_keychain_profile = "pywing-notary"
+
+# Ship bytecode only (sibling .pyc files, no .py sources) when precompiling.
+bytecode_only = true
+
+# Standard-library pruning (default on). Unused standard-library modules are
+# removed based on a static import graph. If the app loads stdlib modules
+# dynamically, list them under include_stdlib; exclude_stdlib forces modules
+# out. Set prune_stdlib = false to keep the full standard library.
+prune_stdlib = true
+# include_stdlib = ["sqlite3", "email.parser"]
+# exclude_stdlib = ["unittest", "turtle"]
+
+# Prune unused pywin32 modules on Windows based on static import analysis.
+prune_pywin32 = true
