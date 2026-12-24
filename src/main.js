@@ -23,7 +23,7 @@ import "monaco-editor/esm/vs/basic-languages/dockerfile/dockerfile.contribution.
 import "monaco-editor/esm/vs/basic-languages/ini/ini.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/powershell/powershell.contribution.js";
 
-import { invoke, listen, whenBridgeReady, dialogs, clipboard, getCurrentWindow } from "@pywing/api";
+import { invoke, listen, whenBridgeReady, dialogs, clipboard, menu, getCurrentWindow } from "@pywing/api";
 
 const currentWin = getCurrentWindow();
 
@@ -134,6 +134,52 @@ function showPrompt(title, defaultValue = "") {
       if (e.key === "Enter") { e.preventDefault(); finish(input.value.trim() || null); }
       if (e.key === "Escape") { e.preventDefault(); finish(null); }
     };
+  });
+}
+
+let activeChoiceModal = false;
+
+function showChoiceModal({ title, message, choices }) {
+  if (activeChoiceModal) return Promise.resolve(null);
+  activeChoiceModal = true;
+  return new Promise((resolve) => {
+    const backdrop = $("confirm-modal");
+    const buttonsHost = $("confirm-buttons");
+    $("confirm-title").textContent = title;
+    $("confirm-message").textContent = message;
+    buttonsHost.innerHTML = "";
+    backdrop.classList.remove("hidden");
+
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      backdrop.classList.add("hidden");
+      activeChoiceModal = false;
+      document.removeEventListener("keydown", onKeyDown, true);
+      resolve(value);
+    };
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const fallback = choices.find((c) => c.value === "cancel") || choices[0];
+      finish(fallback ? fallback.value : null);
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+
+    let focusIndex = choices.findIndex((c) => c.autofocus);
+    choices.forEach((choice, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = choice.primary ? "primary-btn" : "secondary-btn";
+      btn.textContent = choice.label;
+      btn.onclick = () => finish(choice.value);
+      buttonsHost.appendChild(btn);
+      if (focusIndex < 0 && idx === 0) focusIndex = 0;
+    });
+    const buttons = [...buttonsHost.children];
+    setTimeout(() => buttons[focusIndex]?.focus(), 20);
   });
 }
 
@@ -329,59 +375,72 @@ async function newFolderFlow(parentDir = null) {
   }
 }
 
-function showTreeMenu(x, y, entry) {
+async function showTreeMenu(x, y, entry) {
   const baseDir = entry.is_dir ? entry.path : dirName(entry.path);
+  const isRoot = normKey(entry.path) === normKey(state.rootPath || "");
   const items = [
-    { label: "New File Here…", action: () => newFileFlow(baseDir) },
-    { label: "New Folder Here…", action: () => newFolderFlow(baseDir) },
-    { sep: true },
-    { label: "Rename…", action: async () => {
+    { id: "new-file", label: "New File Here…" },
+    { id: "new-folder", label: "New Folder Here…" },
+    null,
+    { id: "rename", label: "Rename…" },
+  ];
+  if (!isRoot) items.push(null, { id: "delete", label: "Delete" });
+  items.push(null, { id: "copy-path", label: "Copy Path" });
+
+  let picked = null;
+  try {
+    picked = await menu.popup(items, { x, y });
+  } catch (err) {
+    toast(formatError(err), true);
+    return;
+  }
+  if (!picked) return;
+
+  try {
+    if (picked === "new-file") {
+      await newFileFlow(baseDir);
+    } else if (picked === "new-folder") {
+      await newFolderFlow(baseDir);
+    } else if (picked === "rename") {
+      if (!(await confirmUnsavedAction())) return;
       const name = await showPrompt("Rename to", entry.name);
       if (!name || name === entry.name) return;
-      try {
-        const res = await invoke("rename_path", { path: entry.path, new_name: name });
-        if (state.currentFile?.path && normKey(state.currentFile.path) === normKey(entry.path)) {
-          state.currentFile.dirty = false;
-          await openFile(res.path);
-        }
-        await refreshTree();
-      } catch (err) { toast(formatError(err), true); }
-    } },
-  ];
-  if (normKey(entry.path) !== normKey(state.rootPath || "")) {
-    items.push({ label: "Delete", action: async () => {
-      if (!confirm(`Delete "${entry.name}"?`)) return;
-      try { await invoke("delete_path", { path: entry.path }); await refreshTree(); }
-      catch (err) { toast(formatError(err), true); }
-    } });
-  }
-  items.push({ sep: true }, { label: "Copy Path", action: () => clipboard.writeText(entry.path) });
-  showContextMenu(x, y, items);
-}
-
-function showContextMenu(x, y, items) {
-  const menu = $("context-menu");
-  menu.innerHTML = "";
-  for (const item of items) {
-    if (item.sep) {
-      const s = document.createElement("div");
-      s.className = "context-sep";
-      menu.appendChild(s);
-      continue;
+      const res = await invoke("rename_path", { path: entry.path, new_name: name });
+      if (state.currentFile?.path && normKey(state.currentFile.path) === normKey(entry.path)) {
+        await openFile(res.path);
+      }
+      await refreshTree();
+    } else if (picked === "delete") {
+      const answer = await showChoiceModal({
+        title: "Delete",
+        message: `Delete "${entry.name}"? This cannot be undone.`,
+        choices: [
+          { label: "Cancel", value: "cancel", autofocus: true },
+          { label: "Delete", value: "delete", primary: true },
+        ],
+      });
+      if (answer !== "delete") return;
+      await invoke("delete_path", { path: entry.path });
+      await refreshTree();
+    } else if (picked === "copy-path") {
+      await clipboard.writeText(entry.path);
     }
-    const el = document.createElement("div");
-    el.className = "context-item";
-    el.textContent = item.label;
-    el.onclick = () => { menu.classList.add("hidden"); item.action(); };
-    menu.appendChild(el);
+  } catch (err) {
+    toast(formatError(err), true);
   }
-  menu.classList.remove("hidden");
-  menu.style.left = `${Math.min(x, window.innerWidth - 190)}px`;
-  menu.style.top = `${Math.min(y, window.innerHeight - items.length * 28 - 16)}px`;
 }
-document.addEventListener("click", () => $("context-menu").classList.add("hidden"));
 
 // ---------------- Single-file editor ----------------
+function syncNativeMenuState() {
+  const hasFile = Boolean(state.currentFile);
+  menu.setEnabled("save", hasFile).catch(() => {});
+  menu.setEnabled("save-as", hasFile).catch(() => {});
+  menu.setEnabled("close-file", hasFile).catch(() => {});
+  menu.setChecked("toggle-wrap", state.wordWrap).catch(() => {});
+  menu.setChecked("toggle-minimap", state.minimapOn).catch(() => {});
+  menu.setChecked("zen", state.zenMode).catch(() => {});
+}
+
 function updateWindowTitle() {
   const cur = state.currentFile;
   const dirty = cur?.dirty ? "• " : "";
@@ -390,6 +449,7 @@ function updateWindowTitle() {
   document.title = title;
   currentWin.setTitle(title).catch(() => {});
   $("status-file").textContent = cur ? (cur.path || cur.name) + (cur.dirty ? " (unsaved)" : "") : "No file open";
+  syncNativeMenuState();
 }
 
 function showWelcomeIfNeeded() {
@@ -398,10 +458,30 @@ function showWelcomeIfNeeded() {
   $("editor-host").classList.toggle("hidden", !hasModel);
 }
 
-async function confirmDiscardIfDirty() {
+function promptUnsavedChoice(fileName) {
+  return showChoiceModal({
+    title: "Unsaved Changes",
+    message: `"${fileName}" has unsaved changes.`,
+    choices: [
+      { label: "Cancel", value: "cancel", autofocus: true },
+      { label: "Don't Save", value: "discard" },
+      { label: "Save", value: "save", primary: true },
+    ],
+  });
+}
+
+async function confirmUnsavedAction() {
   const cur = state.currentFile;
   if (!cur || !cur.dirty) return true;
-  return confirm(`"${cur.name}" has unsaved changes. Discard them?`);
+  const choice = await promptUnsavedChoice(cur.name);
+  if (choice === "save") return saveCurrent();
+  if (choice === "discard") {
+    cur.savedVersionId = cur.model.getAlternativeVersionId();
+    cur.dirty = false;
+    updateWindowTitle();
+    return true;
+  }
+  return false;
 }
 
 async function openFile(path, line = null, column = 1) {
@@ -411,8 +491,8 @@ async function openFile(path, line = null, column = 1) {
     return true;
   }
   try {
+    if (!(await confirmUnsavedAction())) return false;
     const info = await invoke("read_file", { path });
-    if (!(await confirmDiscardIfDirty())) return false;
     if (state.currentFile?.model && !state.currentFile.model.isDisposed()) {
       state.currentFile.model.dispose();
     }
@@ -459,7 +539,7 @@ function revealAt(line, column) {
 }
 
 async function closeCurrentFile() {
-  if (!(await confirmDiscardIfDirty())) return false;
+  if (!(await confirmUnsavedAction())) return false;
   if (state.currentFile?.model && !state.currentFile.model.isDisposed()) state.currentFile.model.dispose();
   state.currentFile = null;
   editor.setModel(null);
@@ -491,7 +571,15 @@ async function saveCurrent(force = false) {
   } catch (err) {
     const msg = formatError(err);
     if (msg.includes("CONFLICT:")) {
-      if (confirm(`${cur.name} changed on disk. Overwrite?`)) return saveCurrent(true);
+      const answer = await showChoiceModal({
+        title: "File Changed on Disk",
+        message: `${cur.name} changed on disk since it was opened. Overwrite the disk version?`,
+        choices: [
+          { label: "Cancel", value: "cancel", autofocus: true },
+          { label: "Overwrite", value: "overwrite", primary: true },
+        ],
+      });
+      if (answer === "overwrite") return saveCurrent(true);
       return false;
     }
     toast(`Save failed: ${msg}`, true);
@@ -506,6 +594,7 @@ async function saveAsCurrent() {
     const defaultPath = cur.path || (state.rootPath ? `${state.rootPath}\\untitled.py` : undefined);
     const chosen = await dialogs.saveFile({ title: "Save As", defaultPath });
     if (!chosen) return false;
+    await invoke("allow_paths", { paths: [chosen] });
     const res = await invoke("write_file", { path: chosen, content: cur.model.getValue(), force: true });
     cur.path = res.path || chosen;
     cur.name = baseName(cur.path);
@@ -552,17 +641,26 @@ async function openFileFlow() {
 function toggleWordWrap() {
   state.wordWrap = !state.wordWrap;
   editor.updateOptions({ wordWrap: state.wordWrap ? "on" : "off" });
+  syncNativeMenuState();
 }
 
 function toggleMinimap() {
   state.minimapOn = !state.minimapOn;
   editor.updateOptions({ minimap: { enabled: state.minimapOn } });
+  syncNativeMenuState();
 }
 
 function toggleZenMode() {
   state.zenMode = !state.zenMode;
   document.querySelector(".status-bar").classList.toggle("hidden", state.zenMode);
   $("sidebar").classList.toggle("hidden", state.zenMode);
+  syncNativeMenuState();
+}
+
+async function requestAppQuit() {
+  if (!(await confirmUnsavedAction())) return false;
+  await currentWin.close({ force: true });
+  return true;
 }
 
 const MENU_ACTIONS = {
@@ -573,13 +671,18 @@ const MENU_ACTIONS = {
   save: () => saveCurrent(),
   "save-as": () => saveAsCurrent(),
   "close-file": () => closeCurrentFile(),
+  "quit-app": () => requestAppQuit(),
   undo: () => editor.trigger("menu", "undo", null),
   redo: () => editor.trigger("menu", "redo", null),
   find: () => editor.getAction("actions.find")?.run(),
   "toggle-wrap": () => toggleWordWrap(),
   "toggle-minimap": () => toggleMinimap(),
   zen: () => toggleZenMode(),
-  about: () => alert("mini-VS — file tree editor built with pywing 0.1.0rc1 and Monaco."),
+  about: () => showChoiceModal({
+    title: "About mini-VS",
+    message: `mini-VS — file tree editor built with pywing ${state.pywingVersion || "0.1.1"} and Monaco.`,
+    choices: [{ label: "OK", value: "ok", primary: true, autofocus: true }],
+  }),
 };
 
 // ---------------- Quick Open & Command Palette ----------------
@@ -594,7 +697,8 @@ const PALETTE_COMMANDS = [
   { title: "Toggle Word Wrap", sub: "Alt+Z", run: () => toggleWordWrap() },
   { title: "Toggle Minimap", sub: "", run: () => toggleMinimap() },
   { title: "Toggle Zen Mode", sub: "F11", run: () => toggleZenMode() },
-  { title: "Close Current File", sub: "", run: () => closeCurrentFile() },
+  { title: "Close Current File", sub: "Ctrl+W", run: () => closeCurrentFile() },
+  { title: "Quit mini-VS", sub: "Ctrl+Q", run: () => requestAppQuit() },
 ];
 
 function runFindInEditor() {
@@ -722,7 +826,8 @@ quickInput.addEventListener("keydown", (e) => {
 });
 $("quick-open").addEventListener("mousedown", (e) => { if (e.target.id === "quick-open") closeQuickOpen(); });
 
-// Unified capture-phase handler: consume desktop shortcuts before WebView2 browser accelerators run.
+// pywing 0.1.1 disables WebView2 browser accelerators by default outside debug mode;
+// handle app shortcuts once in capture phase without manual print/reload hacks.
 function handleDesktopShortcut(e) {
   if (e.key === "Escape" && !$("quick-open").classList.contains("hidden")) {
     e.preventDefault();
@@ -732,6 +837,11 @@ function handleDesktopShortcut(e) {
   }
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
+  if (!ctrl && e.altKey && !e.shiftKey && key === "z") {
+    e.preventDefault(); e.stopPropagation();
+    toggleWordWrap();
+    return;
+  }
   if (!ctrl && e.key !== "F11") return;
 
   if (ctrl && e.shiftKey && key === "p") {
@@ -755,25 +865,21 @@ function handleDesktopShortcut(e) {
   } else if (ctrl && !e.shiftKey && key === "o") {
     e.preventDefault(); e.stopPropagation();
     openFileFlow();
-  } else if (ctrl && key === "r") {
-    // Prevent browser reload from wiping unsaved editor state.
+  } else if (ctrl && !e.shiftKey && key === "w") {
     e.preventDefault(); e.stopPropagation();
-  } else if (e.key === "F5") {
+    closeCurrentFile();
+  } else if (ctrl && !e.shiftKey && key === "q") {
     e.preventDefault(); e.stopPropagation();
+    requestAppQuit();
   } else if (e.key === "F11") {
     e.preventDefault(); e.stopPropagation();
     toggleZenMode();
   }
 }
 window.addEventListener("keydown", handleDesktopShortcut, true);
-document.addEventListener("keydown", handleDesktopShortcut, true);
 
 MENU_ACTIONS.commands = () => openQuickOpen(true);
 MENU_ACTIONS["quick-open"] = () => openQuickOpen(false);
-
-editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveCurrent());
-editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => saveAsCurrent());
-editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => toggleWordWrap());
 
 editor.onDidChangeCursorPosition((ev) => {
   $("status-pos").textContent = `Ln ${ev.position.lineNumber}, Col ${ev.position.column}`;
@@ -793,9 +899,22 @@ async function boot() {
     state.bridgeReady = true;
     setStatus("Ready");
     const info = await invoke("app_info", {});
+    state.pywingVersion = info.pywing;
     $("welcome-meta").textContent = `pywing ${info.pywing} · Python ${info.python} · ${info.os}${info.frozen ? " (packaged)" : " (dev)"}`;
+    syncNativeMenuState();
 
-    window.__minivs = { state, openFile, saveCurrent, setWorkspace, invoke, editor };
+    window.__minivs = { state, openFile, saveCurrent, setWorkspace, invoke, editor, requestAppQuit };
+
+    let closePromptOpen = false;
+    await listen("close-requested", (event) => {
+      if (!state.currentFile?.dirty) return; // clean: bridge auto-confirms close
+      event.preventDefault(); // synchronous: keep window open for our HTML modal
+      if (closePromptOpen) return;
+      closePromptOpen = true;
+      requestAppQuit()
+        .catch((err) => toast(formatError(err), true))
+        .finally(() => { closePromptOpen = false; });
+    });
 
     await listen("mini-menu", (ev) => {
       const fn = MENU_ACTIONS[ev?.payload?.action];

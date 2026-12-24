@@ -59,8 +59,6 @@
       </div>
     </div>
 
-    <div class="context-menu hidden" id="context-menu"></div>
-
     <div class="modal-backdrop hidden" id="quick-open">
       <div class="quick-open-box">
         <input type="text" id="quick-open-input" class="quick-input" placeholder="Type a file name to open (type > for commands)" spellcheck="false" />
@@ -76,6 +74,14 @@
           <button class="secondary-btn" id="prompt-cancel">Cancel</button>
           <button class="primary-btn" id="prompt-ok">OK</button>
         </div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop prompt-modal-center hidden" id="confirm-modal">
+      <div class="prompt-box">
+        <h3 id="confirm-title">Confirm</h3>
+        <p class="confirm-message" id="confirm-message"></p>
+        <div class="modal-buttons" id="confirm-buttons"></div>
       </div>
     </div>
 

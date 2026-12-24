@@ -125,11 +125,6 @@ html, body, #app {
 .status-left span:first-child { max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sep { opacity: 0.65; }
 
-.context-menu { position: fixed; background: #fff; border: 1px solid #d0d0d0; border-radius: 6px; padding: 4px; min-width: 175px; box-shadow: 0 6px 18px rgba(0,0,0,0.14); z-index: 1000; }
-.context-item { padding: 5px 11px; font-size: 12.5px; border-radius: 4px; cursor: pointer; color: #222; }
-.context-item:hover { background: var(--accent); color: #fff; }
-.context-sep { height: 1px; background: #ddd; margin: 4px 6px; }
-
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.12); z-index: 900; display: flex; justify-content: center; align-items: flex-start; padding-top: 10vh; }
 
 .quick-open-box { width: 560px; background: #ffffff; border: 1px solid #c5c5c5; border-radius: 7px; box-shadow: 0 10px 30px rgba(0,0,0,0.18); padding: 8px; }
@@ -148,6 +143,7 @@ html, body, #app {
 .text-input { width: 100%; background: #f6f6f6; color: #111; border: 1px solid #c5c5c5; border-radius: 4px; padding: 7px 9px; font-size: 13px; outline: none; }
 .prompt-box input { margin-bottom: 14px; }
 .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.confirm-message { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: #333; white-space: pre-wrap; overflow-wrap: anywhere; }
 .secondary-btn { background: #e8e8e8; color: #222; border: none; border-radius: 4px; padding: 6px 14px; font-size: 12px; cursor: pointer; }
 .wide { width: 100%; }
 
