@@ -24,6 +24,7 @@ import "monaco-editor/esm/vs/basic-languages/ini/ini.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/powershell/powershell.contribution.js";
 
 import { invoke, listen, whenBridgeReady, dialogs, clipboard, menu, getCurrentWindow, updater } from "@pywing/api";
+import { readFileTyped, writeFileTyped, onMiniMenu, onMiniFsChanged } from "./pywing-ipc";
 
 const currentWin = getCurrentWindow();
 
@@ -492,7 +493,7 @@ async function openFile(path, line = null, column = 1) {
   }
   try {
     if (!(await confirmUnsavedAction())) return false;
-    const info = await invoke("read_file", { path });
+    const info = await readFileTyped(path);
     if (state.currentFile?.model && !state.currentFile.model.isDisposed()) {
       state.currentFile.model.dispose();
     }
@@ -556,12 +557,12 @@ async function saveCurrent(force = false) {
   if (cur.isUntitled) return saveAsCurrent();
   if (!cur.dirty && !force) { setStatus("No changes to save"); return true; }
   try {
-    const res = await invoke("write_file", {
-      path: cur.path,
-      content: cur.model.getValue(),
-      expected_mtime: cur.mtime,
-      force: Boolean(force),
-    });
+    const res = await writeFileTyped(
+      cur.path,
+      cur.model.getValue(),
+      cur.mtime,
+      Boolean(force),
+    );
     cur.mtime = res.mtime;
     cur.savedVersionId = cur.model.getAlternativeVersionId();
     cur.dirty = false;
@@ -595,7 +596,7 @@ async function saveAsCurrent() {
     const chosen = await dialogs.saveFile({ title: "Save As", defaultPath });
     if (!chosen) return false;
     await invoke("allow_paths", { paths: [chosen] });
-    const res = await invoke("write_file", { path: chosen, content: cur.model.getValue(), force: true });
+    const res = await writeFileTyped(chosen, cur.model.getValue(), null, true);
     cur.path = res.path || chosen;
     cur.name = baseName(cur.path);
     cur.mtime = res.mtime;
@@ -919,8 +920,8 @@ async function boot() {
         .finally(() => { closePromptOpen = false; });
     });
 
-    await listen("mini-menu", (ev) => {
-      const fn = MENU_ACTIONS[ev?.payload?.action];
+    onMiniMenu((action) => {
+      const fn = MENU_ACTIONS[action];
       if (fn) {
         try { fn(); } catch (err) { toast(formatError(err), true); }
       }
@@ -928,7 +929,7 @@ async function boot() {
 
     // Auto-refresh the file tree on filesystem events from watchdog.
     let refreshTimer = null;
-    await listen("mini-fs-changed", () => {
+    onMiniFsChanged(() => {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => refreshTree(), 150);
     });

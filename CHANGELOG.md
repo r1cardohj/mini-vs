@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Adopt pywing 0.1.3 typed IPC and typed events: file open/save commands use validated Pydantic models, and menu/file-tree events use `typed_event` with generated TypeScript clients (`pyw types`).
+- Types are auto-regenerated during `pyw dev` and `pyw build`, and checked in CI with `pyw types --check` and `tsc`.
+
 ## 0.1.1
 
 - Verified automatic in-place update from mini-VS 0.1.0 using the built-in pywing update window over GitHub Releases.

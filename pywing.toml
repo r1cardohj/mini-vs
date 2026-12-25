@@ -25,6 +25,9 @@ channel = "stable"
 auto_check = true
 check_interval_hours = 24
 
+[ipc]
+auto_generate = true
+
 [build]
 output = "dist"
 files = ["pywing.toml", "src-pywing/**", "dist-frontend/**"]
