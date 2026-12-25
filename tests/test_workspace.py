@@ -71,10 +71,86 @@ def test_create_rename_delete_and_root_protection(service):
     assert Path(renamed["path"]).name == "notes2.txt"
     with pytest.raises(WorkspaceError):
         svc.create_file(str(root), "bad/name.txt")
-    with pytest.raises(WorkspaceError, match="workspace root"):
+    with pytest.raises(PermissionError, match="root"):
         svc.delete_path(str(root))
     svc.delete_path(renamed["path"])
     assert not Path(renamed["path"]).exists()
+
+
+def test_save_as_new_file_outside_workspace_uses_exact_allowlist(service, tmp_path, tmp_path_factory):
+    svc, root = service
+    outside_dir = tmp_path_factory.mktemp("outside-workspace")
+    assert root not in outside_dir.parents
+    target = outside_dir / "saved-as.py"
+    sibling = outside_dir / "sibling.txt"
+    sibling.write_text("private sibling", encoding="utf-8")
+
+    with pytest.raises(PermissionError):
+        svc.write_file(str(target), "print('before allow')\n")
+
+    allowed = svc.allow_files([str(target)])
+    assert allowed == [str(target.resolve())]
+    saved = svc.write_file(str(target), "print('saved')\n")
+    assert Path(saved["path"]).is_file()
+    assert svc.read_file(str(target))["content"] == "print('saved')\n"
+
+    with pytest.raises(PermissionError):
+        svc.read_file(str(sibling))
+    with pytest.raises(PermissionError):
+        svc.write_file(str(sibling), "overwrite")
+
+    svc.delete_path(str(target))
+    assert not target.exists()
+    assert sibling.read_text(encoding="utf-8") == "private sibling"
+    assert root.is_dir()
+
+
+def test_delegates_io_to_pywing_fs_plugin(service, monkeypatch):
+    from pywing.plugins.fs import FsPlugin
+
+    calls = {"read": 0, "write": 0, "list": 0, "mkdir": 0, "delete": 0}
+    orig_read = FsPlugin.read_text
+    orig_write = FsPlugin.write_text
+    orig_list = FsPlugin.read_dir
+    orig_mkdir = FsPlugin.mkdir
+    orig_delete = FsPlugin.delete
+
+    def read_spy(self, *args, **kwargs):
+        calls["read"] += 1
+        return orig_read(self, *args, **kwargs)
+
+    def write_spy(self, *args, **kwargs):
+        calls["write"] += 1
+        return orig_write(self, *args, **kwargs)
+
+    def list_spy(self, *args, **kwargs):
+        calls["list"] += 1
+        return orig_list(self, *args, **kwargs)
+
+    def mkdir_spy(self, *args, **kwargs):
+        calls["mkdir"] += 1
+        return orig_mkdir(self, *args, **kwargs)
+
+    def delete_spy(self, *args, **kwargs):
+        calls["delete"] += 1
+        return orig_delete(self, *args, **kwargs)
+
+    monkeypatch.setattr(FsPlugin, "read_text", read_spy)
+    monkeypatch.setattr(FsPlugin, "write_text", write_spy)
+    monkeypatch.setattr(FsPlugin, "read_dir", list_spy)
+    monkeypatch.setattr(FsPlugin, "mkdir", mkdir_spy)
+    monkeypatch.setattr(FsPlugin, "delete", delete_spy)
+
+    svc, root = service
+    assert svc.list_dir(str(root))
+    created = svc.create_file(str(root), "delegated.py")
+    svc.write_file(created["path"], "value = 1\n")
+    svc.read_file(created["path"])
+    d = svc.create_dir(str(root), "delegated-dir")
+    svc.delete_path(d["path"])
+    svc.delete_path(created["path"])
+
+    assert calls == {"read": 1, "write": 2, "list": 1, "mkdir": 1, "delete": 2}
 
 
 def test_search_ignores_node_modules(service):

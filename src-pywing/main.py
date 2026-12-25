@@ -226,16 +226,18 @@ def build_app_menu() -> Menu:
                 "File",
                 submenu=Menu(
                     items=(
-                        MenuItem("open-file", "Open File…", action=_menu_emit("open-file")),
-                        MenuItem("open-folder", "Open Folder…", action=_menu_emit("open-folder")),
+                        MenuItem("open-file", "Open File…", action=_menu_emit("open-file"), accelerator="Ctrl+O"),
+                        MenuItem("open-folder", "Open Folder…", action=_menu_emit("open-folder"), accelerator="Ctrl+Shift+O"),
                         MenuItem("new-file", "New File…", action=_menu_emit("new-file")),
                         MenuItem("new-folder", "New Folder…", action=_menu_emit("new-folder")),
                         None,
-                        MenuItem("save", "Save", action=_menu_emit("save")),
-                        MenuItem("save-as", "Save As…", action=_menu_emit("save-as")),
+                        MenuItem("save", "Save", action=_menu_emit("save"), enabled=False, accelerator="Ctrl+S"),
+                        MenuItem("save-as", "Save As…", action=_menu_emit("save-as"), enabled=False, accelerator="Ctrl+Shift+S"),
                         None,
-                        MenuItem("close-file", "Close File", action=_menu_emit("close-file")),
-                        MenuItem("quit", "Quit", action="quit"),
+                        MenuItem("close-file", "Close File", action=_menu_emit("close-file"), enabled=False, accelerator="Ctrl+W"),
+                        None,
+                        # Routed through frontend unsaved-changes confirmation instead of raw quit.
+                        MenuItem("quit-app", "Quit", action=_menu_emit("quit-app"), accelerator="Ctrl+Q"),
                     )
                 ),
             ),
@@ -244,11 +246,11 @@ def build_app_menu() -> Menu:
                 "Edit",
                 submenu=Menu(
                     items=(
-                        MenuItem("undo", "Undo", action=_menu_emit("undo")),
-                        MenuItem("redo", "Redo", action=_menu_emit("redo")),
+                        MenuItem("undo", "Undo", action=_menu_emit("undo"), accelerator="Ctrl+Z"),
+                        MenuItem("redo", "Redo", action=_menu_emit("redo"), accelerator="Ctrl+Y"),
                         None,
-                        MenuItem("find", "Find…", action=_menu_emit("find")),
-                        MenuItem("commands", "Command Palette…", action=_menu_emit("commands")),
+                        MenuItem("find", "Find…", action=_menu_emit("find"), accelerator="Ctrl+F"),
+                        MenuItem("commands", "Command Palette…", action=_menu_emit("commands"), accelerator="Ctrl+Shift+P"),
                     )
                 ),
             ),
@@ -257,10 +259,10 @@ def build_app_menu() -> Menu:
                 "View",
                 submenu=Menu(
                     items=(
-                        MenuItem("toggle-wrap", "Toggle Word Wrap", action=_menu_emit("toggle-wrap")),
-                        MenuItem("toggle-minimap", "Toggle Minimap", action=_menu_emit("toggle-minimap")),
-                        MenuItem("zen", "Zen Mode", action=_menu_emit("zen")),
-                        MenuItem("quick-open", "Quick Open File…", action=_menu_emit("quick-open")),
+                        MenuItem("toggle-wrap", "Toggle Word Wrap", action=_menu_emit("toggle-wrap"), accelerator="Alt+Z", checked=False),
+                        MenuItem("toggle-minimap", "Toggle Minimap", action=_menu_emit("toggle-minimap"), checked=True),
+                        MenuItem("zen", "Zen Mode", action=_menu_emit("zen"), accelerator="F11", checked=False),
+                        MenuItem("quick-open", "Quick Open File…", action=_menu_emit("quick-open"), accelerator="Ctrl+P"),
                     )
                 ),
             ),

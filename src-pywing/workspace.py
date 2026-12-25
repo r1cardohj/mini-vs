@@ -1,20 +1,31 @@
-"""Sandboxed workspace file operations, search, run, and watch for mini-VS."""
+"""Editor workspace policy built on pywing's sandboxed ``fs`` plugin.
+
+File containment, UTF-8/binary checks, atomic writes with ``expected_mtime``,
+mkdir and delete are delegated to ``pywing.plugins.fs.FsPlugin``. Each workspace
+root gets its own ``FsPlugin`` instance because plugin roots are fixed at
+construction time. Native-dialog-approved standalone files are matched against
+an exact allowlist before delegating to a parent-scoped ``FsPlugin`` instance.
+
+The ``fs`` plugin is intentionally NOT enabled in ``pywing.toml``: it is only
+used internally here so frontend code cannot bypass the exact-file allowlist.
+"""
 
 from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
 
+from pywing.plugins.fs import FsPlugin, fs as make_fs_plugin
+
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024
+_FS_MAX_ENTRIES = 100_000
 
 IGNORED_DIRS = frozenset(
     {
@@ -49,6 +60,8 @@ class WorkspaceError(ValueError):
 class WorkspaceService:
     def __init__(self, initial_roots: list[str] | None = None) -> None:
         self._roots: list[Path] = []
+        self._root_plugins: dict[Path, FsPlugin] = {}
+        self._parent_plugins: dict[Path, FsPlugin] = {}
         self._allowed_files: set[Path] = set()
         self._lock = threading.RLock()
         self._run_proc: subprocess.Popen[str] | None = None
@@ -56,111 +69,127 @@ class WorkspaceService:
         for item in initial_roots or ():
             self.add_root(item)
 
+    def _new_plugin(self, directory: Path) -> FsPlugin:
+        return make_fs_plugin(
+            roots=[str(directory)],
+            read=True,
+            write=True,
+            create_dirs=True,
+            delete=True,
+            max_file_bytes=MAX_FILE_BYTES,
+            max_entries=_FS_MAX_ENTRIES,
+        )
+
+    def _parent_plugin(self, directory: Path) -> FsPlugin:
+        with self._lock:
+            plugin = self._parent_plugins.get(directory)
+            if plugin is None:
+                plugin = self._new_plugin(directory)
+                self._parent_plugins[directory] = plugin
+            return plugin
+
     def add_root(self, path: str) -> Path:
-        resolved = self._resolve_existing(path)
+        resolved = self._resolve(path, must_exist=True)
         if not resolved.is_dir():
             raise WorkspaceError(f"not a directory: {resolved}")
         with self._lock:
             if resolved not in self._roots:
                 self._roots.append(resolved)
+                self._root_plugins[resolved] = self._new_plugin(resolved)
         return resolved
 
     def roots(self) -> list[str]:
         with self._lock:
             return [str(r) for r in self._roots]
 
-    def _resolve_existing(self, path: str) -> Path:
-        if not path or not str(path).strip():
+    def _resolve(self, path: str, *, must_exist: bool = False) -> Path:
+        if not isinstance(path, str) or not path.strip():
             raise WorkspaceError("empty path")
         try:
-            return Path(path).expanduser().resolve(strict=True)
+            return Path(path).expanduser().resolve(strict=must_exist)
         except OSError as exc:
-            raise WorkspaceError(f"path not found: {path}") from exc
+            raise WorkspaceError(f"invalid or missing path: {path}") from exc
 
-    def _is_under_roots(self, resolved: Path) -> bool:
+    def _root_for(self, resolved: Path) -> Path | None:
         with self._lock:
             roots = list(self._roots)
-            allowed = set(self._allowed_files)
-        for root in roots:
-            try:
-                resolved.relative_to(root)
-                return True
-            except ValueError:
-                continue
-        return resolved in allowed
+        matches = [
+            root
+            for root in roots
+            if resolved == root or root in resolved.parents
+        ]
+        if not matches:
+            return None
+        return max(matches, key=lambda r: len(r.parts))
 
-    def _check_readable(self, resolved: Path) -> Path:
-        if not self._is_under_roots(resolved):
-            raise PermissionError(f"path outside opened workspace/folders: {resolved}")
-        return resolved
-
-    def _check_writable_parent(self, path_str: str) -> Path:
-        target = Path(path_str).expanduser()
-        try:
-            resolved = target.resolve(strict=False)
-        except OSError as exc:
-            raise WorkspaceError(f"invalid path: {path_str}") from exc
-        if resolved.exists():
-            self._check_readable(resolved)
-            return resolved
-        parent = resolved.parent.resolve()
-        if not self._is_under_roots(parent) and self._check_existing_parent_root(parent):
-            return resolved
-        if not self._is_under_roots(parent):
-            raise PermissionError(f"cannot create outside opened workspace: {resolved}")
-        return resolved
-
-    def _check_existing_parent_root(self, parent: Path) -> bool:
-        return self._is_under_roots(parent)
-
-    def _allow_file(self, resolved: Path) -> None:
+    def _plugin_for(self, path: str) -> tuple[FsPlugin, Path]:
+        target = self._resolve(path)
         with self._lock:
-            self._allowed_files.add(resolved)
+            root = self._root_for(target)
+            if root is not None:
+                return self._root_plugins[root], target
+            if target in self._allowed_files:
+                return self._parent_plugin(target.parent), target
+        raise PermissionError(f"path outside opened workspace/folders: {target}")
+
+    def _root_plugin_for_child(self, parent_dir: str, name: str) -> tuple[FsPlugin, Path]:
+        clean_name = self._validate_name(name)
+        parent = self._resolve(parent_dir, must_exist=True)
+        target = (parent / clean_name).resolve()
+        with self._lock:
+            root = self._root_for(target)
+            if root is None or root not in target.parents:
+                raise PermissionError(f"cannot create outside opened workspace: {target}")
+            return self._root_plugins[root], target
+
+    @staticmethod
+    def _validate_name(name: str) -> str:
+        clean = (name or "").strip()
+        if not clean or clean in {".", ".."} or any(sep in clean for sep in ("/", "\\", "\x00")):
+            raise WorkspaceError("name must be a single valid file or folder name")
+        return clean
 
     def allow_files(self, paths: list[str]) -> list[str]:
-        """Whitelist files explicitly chosen via the native open-file dialog."""
+        """Whitelist exact files chosen via native open/save dialogs (incl. new Save As)."""
         allowed: list[str] = []
         for raw in paths or ():
-            resolved = self._resolve_existing(str(raw))
-            if resolved.is_file():
-                self._allow_file(resolved)
-                allowed.append(str(resolved))
+            target = self._resolve(str(raw))
+            if target.exists() and target.is_dir():
+                raise WorkspaceError(f"path is a directory: {target}")
+            parent = target.parent.resolve(strict=True)
+            if not parent.is_dir():
+                raise WorkspaceError(f"parent directory does not exist: {parent}")
+            resolved = Path(parent) / target.name
+            with self._lock:
+                self._allowed_files.add(resolved)
+            allowed.append(str(resolved))
         return allowed
 
     def list_dir(self, path: str) -> list[dict[str, Any]]:
-        directory = self._check_readable(self._resolve_existing(path))
-        if not directory.is_dir():
-            raise WorkspaceError(f"not a directory: {directory}")
+        plugin, directory = self._plugin_for(path)
+        raw = plugin.read_dir(str(directory))
         entries: list[dict[str, Any]] = []
-        try:
-            children = list(directory.iterdir())
-        except OSError as exc:
-            raise WorkspaceError(f"cannot read directory: {exc}") from exc
-        for child in children:
-            try:
-                if child.is_dir() and is_ignored(child.name):
-                    continue
-            except OSError:
+        for item in raw:
+            is_dir = bool(item["is_dir"])
+            if is_dir and is_ignored(item["name"]):
                 continue
-            info: dict[str, Any] = {
-                "name": child.name,
-                "path": str(child),
-                "ext": child.suffix.lower(),
-            }
-            try:
-                is_dir = child.is_dir()
-                info["is_dir"] = is_dir
-                stat = child.stat()
-                info["size"] = 0 if is_dir else stat.st_size
-                info["mtime"] = stat.st_mtime
-            except OSError:
-                continue
-            entries.append(info)
+            entries.append(
+                {
+                    "name": item["name"],
+                    "path": item["path"],
+                    "ext": "" if is_dir else Path(item["path"]).suffix.lower(),
+                    "is_dir": is_dir,
+                    "size": 0 if is_dir else item["size"],
+                    "mtime": item["mtime"],
+                }
+            )
         entries.sort(key=lambda item: (not item["is_dir"], item["name"].lower()))
         return entries
 
     def list_all_files(self, path: str, max_files: int = 3000) -> list[str]:
-        root = self._check_readable(self._resolve_existing(path))
+        # Editor-specific Quick Open listing with ignore-dir pruning (fs.read_dir
+        # traverses all subdirectories without an ignore predicate).
+        _plugin, root = self._plugin_for(path)
         if not root.is_dir():
             raise WorkspaceError(f"not a directory: {root}")
         found: list[str] = []
@@ -175,113 +204,74 @@ class WorkspaceService:
         return found
 
     def read_file(self, path: str) -> dict[str, Any]:
-        resolved = self._check_readable(self._resolve_existing(path))
-        if not resolved.is_file():
-            raise WorkspaceError(f"not a file: {resolved}")
-        size = resolved.stat().st_size
-        if size > MAX_FILE_BYTES:
-            raise WorkspaceError(f"file too large ({size // 1024} KB); limit is 8 MB")
-        raw = resolved.read_bytes()
-        if b"\x00" in raw[:8192]:
-            raise WorkspaceError("binary file is not editable in mini-VS")
-        content = raw.decode("utf-8", errors="replace")
-        return {
-            "path": str(resolved),
-            "name": resolved.name,
-            "content": content,
-            "size": size,
-            "mtime": resolved.stat().st_mtime,
-        }
+        plugin, target = self._plugin_for(path)
+        return plugin.read_text(str(target))
 
     def write_file(
         self, path: str, content: str, expected_mtime: float | None = None
     ) -> dict[str, Any]:
-        if not isinstance(content, str):
-            raise WorkspaceError("content must be a string")
-        raw = content.encode("utf-8")
-        if len(raw) > MAX_FILE_BYTES * 2:
-            raise WorkspaceError("content too large")
-        resolved = self._check_writable_parent(path)
-        if resolved.is_dir():
-            raise WorkspaceError(f"path is a directory: {resolved}")
-        if resolved.exists() and expected_mtime is not None:
-            current_mtime = resolved.stat().st_mtime
-            if abs(current_mtime - float(expected_mtime)) > 1e-3:
-                raise WorkspaceError(
-                    "CONFLICT: file changed on disk since it was opened. "
-                    "Close and reopen it, or save again to overwrite."
-                )
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(dir=str(resolved.parent), prefix=".minivs-", suffix=".tmp")
+        plugin, target = self._plugin_for(path)
         try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(raw)
-            os.replace(tmp_name, resolved)
-        finally:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
-        self._allow_file(resolved)
-        stat = resolved.stat()
-        return {"path": str(resolved), "size": stat.st_size, "mtime": stat.st_mtime}
+            return plugin.write_text(
+                str(target),
+                content,
+                expected_mtime=expected_mtime,
+                create_parents=True,
+            )
+        except ValueError as exc:
+            if "changed on disk" in str(exc):
+                raise WorkspaceError(f"CONFLICT: {exc}") from exc
+            raise
 
     def create_file(self, parent_dir: str, name: str) -> dict[str, Any]:
-        clean_name = self._validate_name(name)
-        target = self._check_writable_parent(str(Path(parent_dir) / clean_name))
-        if target.exists():
+        plugin, target = self._root_plugin_for_child(parent_dir, name)
+        if plugin.exists(str(target)):
             raise WorkspaceError(f"already exists: {target.name}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("", encoding="utf-8")
-        self._allow_file(target)
-        return {"path": str(target), "name": target.name, "is_dir": False, "ext": target.suffix.lower()}
+        saved = plugin.write_text(str(target), "", create_parents=False)
+        return {
+            "path": saved["path"],
+            "name": Path(saved["path"]).name,
+            "is_dir": False,
+            "ext": Path(saved["path"]).suffix.lower(),
+        }
 
     def create_dir(self, parent_dir: str, name: str) -> dict[str, Any]:
-        clean_name = self._validate_name(name)
-        target = self._check_writable_parent(str(Path(parent_dir) / clean_name))
-        if target.exists():
-            raise WorkspaceError(f"already exists: {target.name}")
-        target.mkdir(parents=True)
-        return {"path": str(target), "name": target.name, "is_dir": True, "ext": ""}
-
-    @staticmethod
-    def _validate_name(name: str) -> str:
-        clean = (name or "").strip()
-        if not clean or clean in {".", ".."} or any(sep in clean for sep in ("/", "\\", "\x00")):
-            raise WorkspaceError("name must be a single valid file or folder name")
-        return clean
+        plugin, target = self._root_plugin_for_child(parent_dir, name)
+        created = plugin.mkdir(str(target), parents=True)
+        return {
+            "path": created["path"],
+            "name": Path(created["path"]).name,
+            "is_dir": True,
+            "ext": "",
+        }
 
     def rename_path(self, path: str, new_name: str) -> dict[str, Any]:
-        old = self._check_readable(self._resolve_existing(path))
+        # fs plugin does not expose rename yet; keep this small policy adapter.
+        plugin, old = self._plugin_for(path)
         clean_name = self._validate_name(new_name)
-        new_path = self._check_writable_parent(str(old.parent / clean_name))
-        if new_path.exists():
+        new_path = (old.parent / clean_name).resolve()
+        if plugin.exists(str(new_path)):
             raise WorkspaceError(f"target already exists: {clean_name}")
         old.rename(new_path)
         with self._lock:
-            self._allowed_files.discard(old)
-            self._allowed_files.add(new_path)
+            if old in self._allowed_files:
+                self._allowed_files.discard(old)
+                self._allowed_files.add(new_path)
         return {"path": str(new_path), "name": new_path.name}
+
     def delete_path(self, path: str) -> None:
-        target = self._check_readable(self._resolve_existing(path))
-        with self._lock:
-            if target in self._roots:
-                raise WorkspaceError("cannot delete an opened workspace root")
-        if target.is_dir():
-            shutil.rmtree(target)
-        else:
-            target.unlink()
+        plugin, target = self._plugin_for(path)
+        plugin.delete(str(target), recursive=True)
 
     def search_files(
         self, path: str, query: str, case_sensitive: bool = False, max_results: int = 300
     ) -> dict[str, Any]:
-        root = self._check_readable(self._resolve_existing(path))
+        _plugin, root = self._plugin_for(path)
         if not isinstance(query, str) or not query:
             raise WorkspaceError("search query must be non-empty")
         max_results = max(1, min(int(max_results or 300), 2000))
         flags = 0 if case_sensitive else re.IGNORECASE
-        try:
-            pattern = re.compile(re.escape(query), flags)
-        except re.error as exc:
-            raise WorkspaceError(f"invalid search: {exc}") from exc
+        pattern = re.compile(re.escape(query), flags)
         results: list[dict[str, Any]] = []
         truncated = False
         for dirpath, dirnames, filenames in os.walk(root):
@@ -323,7 +313,7 @@ class WorkspaceService:
         return {"results": results, "truncated": truncated}
 
     def run_python(self, path: str, emit_fn: Callable[[str, Any], Any]) -> dict[str, Any]:
-        target = self._check_readable(self._resolve_existing(path))
+        _plugin, target = self._plugin_for(path)
         if target.suffix.lower() != ".py" or not target.is_file():
             raise WorkspaceError("run target must be an existing .py file")
         self.stop_run()

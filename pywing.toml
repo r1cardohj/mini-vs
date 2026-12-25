@@ -9,6 +9,9 @@ url = "pywing://localhost/"
 [plugins]
 dialogs = true
 clipboard = true
+# pywing's fs plugin (FsPlugin) is used directly inside WorkspaceService with
+# one sandbox per opened workspace root; not exposed as plugin:fs IPC commands
+# so frontend code cannot bypass workspace roots / exact-file allowlists.
 
 # Remote pages are denied unless listed. A listed origin is trusted like the
 # app frontend and can call every registered Python command.
