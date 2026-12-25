@@ -23,15 +23,13 @@ import "monaco-editor/esm/vs/basic-languages/dockerfile/dockerfile.contribution.
 import "monaco-editor/esm/vs/basic-languages/ini/ini.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/powershell/powershell.contribution.js";
 
-import { invoke, listen, whenBridgeReady, dialogs, clipboard, menu, getCurrentWindow, updater } from "@pywing/api";
-import { readFileTyped, writeFileTyped, onMiniMenu, onMiniFsChanged } from "./pywing-ipc";
+import { listen, whenBridgeReady, dialogs, clipboard, menu, getCurrentWindow, updater } from "@pywing/api";
+import { api, events, type DirEntry } from "./generated/pywing";
 
 const currentWin = getCurrentWindow();
 
-self.MonacoEnvironment = {
-  getWorker() {
-    return new editorWorker();
-  },
+(globalThis as { MonacoEnvironment?: { getWorker: () => Worker } }).MonacoEnvironment = {
+  getWorker: () => new editorWorker(),
 };
 
 monaco.languages.register({ id: "json", extensions: [".json"], aliases: ["JSON", "json"] });
@@ -49,7 +47,7 @@ monaco.languages.setMonarchTokensProvider("json", {
   },
 });
 
-const EXT_LANG = {
+const EXT_LANG: Record<string, string> = {
   ".py": "python",
   ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript",
   ".ts": "typescript", ".tsx": "typescript",
@@ -68,36 +66,44 @@ const EXT_LANG = {
   ".sql": "sql",
   ".ini": "ini", ".cfg": "ini", ".toml": "ini",
 };
-const LANG_LABEL = {
+const LANG_LABEL: Record<string, string> = {
   python: "Python", javascript: "JavaScript", typescript: "TypeScript", html: "HTML",
   css: "CSS", json: "JSON", markdown: "Markdown", yaml: "YAML", xml: "XML", rust: "Rust",
   go: "Go", cpp: "C/C++", java: "Java", csharp: "C#", shell: "Shell", sql: "SQL",
   ini: "Config", powershell: "PowerShell", dockerfile: "Dockerfile", plaintext: "Plain Text",
 };
 
-function langForPath(p) {
+function langForPath(p: string): string {
   const e = ("." + (String(p).split(".").pop() || "")).toLowerCase();
   return EXT_LANG[e] || "plaintext";
 }
 
-function baseName(p) {
+function baseName(p: string): string {
   const parts = String(p).split(/[\\/]/);
   return parts[parts.length - 1] || p;
 }
 
-function dirName(p) {
+function dirName(p: string): string {
   const parts = String(p).split(/[\\/]/);
   parts.pop();
   return parts.join("\\") || p;
 }
 
-function normKey(p) {
+function normKey(p: string): string {
   return String(p).replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
-const $ = (id) => document.getElementById(id);
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`missing DOM element #${id}`);
+  return el;
+}
 
-function toast(message, isError = false) {
+function input$(id: string): HTMLInputElement {
+  return $(id) as HTMLInputElement;
+}
+
+function toast(message: string, isError = false): void {
   const el = document.createElement("div");
   el.className = "toast" + (isError ? " error" : "");
   el.textContent = String(message);
@@ -105,24 +111,24 @@ function toast(message, isError = false) {
   setTimeout(() => el.remove(), 3600);
 }
 
-function formatError(err) {
-  if (!err) return "Unknown error";
-  return err.message || String(err);
+function formatError(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  return String(err || "Unknown error");
 }
 
-function setStatus(text) {
+function setStatus(text: string): void {
   $("status-msg").textContent = text || "Ready";
 }
 
-function showPrompt(title, defaultValue = "") {
-  return new Promise((resolve) => {
+function showPrompt(title: string, defaultValue = ""): Promise<string | null> {
+  return new Promise<string | null>((resolve) => {
     const backdrop = $("prompt-modal");
-    const input = $("prompt-input");
+    const input = input$("prompt-input");
     $("prompt-title").textContent = title;
     input.value = defaultValue;
     backdrop.classList.remove("hidden");
     setTimeout(() => { input.focus(); input.select(); }, 20);
-    const finish = (val) => {
+    const finish = (val: string | null) => {
       backdrop.classList.add("hidden");
       $("prompt-ok").onclick = null;
       $("prompt-cancel").onclick = null;
@@ -131,19 +137,31 @@ function showPrompt(title, defaultValue = "") {
     };
     $("prompt-ok").onclick = () => finish(input.value.trim() || null);
     $("prompt-cancel").onclick = () => finish(null);
-    input.onkeydown = (e) => {
+    input.onkeydown = (e: KeyboardEvent) => {
       if (e.key === "Enter") { e.preventDefault(); finish(input.value.trim() || null); }
       if (e.key === "Escape") { e.preventDefault(); finish(null); }
     };
   });
 }
 
+interface ChoiceOption {
+  label: string;
+  value: string;
+  primary?: boolean;
+  autofocus?: boolean;
+}
+
 let activeChoiceModal = false;
 
-function showChoiceModal({ title, message, choices }) {
+function showChoiceModal(opts: {
+  title: string;
+  message: string;
+  choices: ChoiceOption[];
+}): Promise<string | null> {
   if (activeChoiceModal) return Promise.resolve(null);
   activeChoiceModal = true;
-  return new Promise((resolve) => {
+  const { title, message, choices } = opts;
+  return new Promise<string | null>((resolve) => {
     const backdrop = $("confirm-modal");
     const buttonsHost = $("confirm-buttons");
     $("confirm-title").textContent = title;
@@ -152,7 +170,7 @@ function showChoiceModal({ title, message, choices }) {
     backdrop.classList.remove("hidden");
 
     let settled = false;
-    const finish = (value) => {
+    const finish = (value: string | null) => {
       if (settled) return;
       settled = true;
       backdrop.classList.add("hidden");
@@ -160,7 +178,7 @@ function showChoiceModal({ title, message, choices }) {
       document.removeEventListener("keydown", onKeyDown, true);
       resolve(value);
     };
-    const onKeyDown = (e) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
@@ -179,7 +197,7 @@ function showChoiceModal({ title, message, choices }) {
       buttonsHost.appendChild(btn);
       if (focusIndex < 0 && idx === 0) focusIndex = 0;
     });
-    const buttons = [...buttonsHost.children];
+    const buttons = Array.from(buttonsHost.children) as HTMLElement[];
     setTimeout(() => buttons[focusIndex]?.focus(), 20);
   });
 }
@@ -213,21 +231,52 @@ const editor = monaco.editor.create($("editor-host"), {
   padding: { top: 8 },
 });
 
-const state = {
+interface OpenFileState {
+  path: string;
+  name: string;
+  mtime: number;
+  model: monaco.editor.ITextModel;
+  savedVersionId: number;
+  dirty: boolean;
+  language: string;
+  isUntitled: boolean;
+}
+
+interface AppState {
+  rootPath: string | null;
+  expanded: Set<string>;
+  treeChildren: Map<string, DirEntry[]>;
+  currentFile: OpenFileState | null;
+  untitledCounter: number;
+  wordWrap: boolean;
+  minimapOn: boolean;
+  zenMode: boolean;
+  bridgeReady: boolean;
+  pywingVersion: string;
+  appVersion: string;
+  allFiles: string[];
+  allFilesLoaded: boolean;
+}
+
+const state: AppState = {
   rootPath: null,
-  expanded: new Set(),
-  treeChildren: new Map(),
-  currentFile: null, // { path, name, mtime, model, savedVersionId, dirty, language, isUntitled }
+  expanded: new Set<string>(),
+  treeChildren: new Map<string, DirEntry[]>(),
+  currentFile: null,
   untitledCounter: 0,
   wordWrap: false,
   minimapOn: true,
   zenMode: false,
   bridgeReady: false,
+  pywingVersion: "",
+  appVersion: "0.1.0",
+  allFiles: [],
+  allFilesLoaded: false,
 };
 
 // ---------------- File tree ----------------
-async function setWorkspace(path) {
-  const info = await invoke("set_workspace", { path });
+async function setWorkspace(path: string): Promise<void> {
+  const info = await api.setWorkspace({ path });
   state.rootPath = info.root;
   state.expanded = new Set([normKey(info.root)]);
   state.treeChildren.set(normKey(info.root), info.entries);
@@ -240,25 +289,27 @@ async function setWorkspace(path) {
   setStatus(`Folder: ${info.root}`);
 }
 
-async function refreshTree() {
+async function refreshTree(): Promise<void> {
   if (!state.rootPath) return;
   try {
-    state.treeChildren.set(normKey(state.rootPath), await invoke("list_dir", { path: state.rootPath }));
+    state.treeChildren.set(normKey(state.rootPath), await api.listDir({ path: state.rootPath }));
     for (const key of [...state.expanded]) {
       const known = findLoadedPath(key);
       if (known && normKey(known) !== normKey(state.rootPath)) {
         try {
-          state.treeChildren.set(key, await invoke("list_dir", { path: known }));
+          state.treeChildren.set(key, await api.listDir({ path: known }));
         } catch {
           state.expanded.delete(key);
         }
       }
     }
     await renderTree();
-  } catch {}
+  } catch {
+    // refresh best-effort
+  }
 }
 
-function findLoadedPath(key) {
+function findLoadedPath(key: string): string | null {
   for (const list of state.treeChildren.values()) {
     for (const e of list) {
       if (normKey(e.path) === key) return e.path;
@@ -267,14 +318,22 @@ function findLoadedPath(key) {
   return null;
 }
 
-async function renderTree() {
+async function renderTree(): Promise<void> {
   const container = $("tree");
   container.innerHTML = "";
   if (!state.rootPath) return;
-  container.appendChild(await buildTreeItem({ name: baseName(state.rootPath), path: state.rootPath, is_dir: true, ext: "" }, 0));
+  const rootEntry: DirEntry = {
+    name: baseName(state.rootPath),
+    path: state.rootPath,
+    is_dir: true,
+    ext: "",
+    size: 0,
+    mtime: 0,
+  };
+  container.appendChild(await buildTreeItem(rootEntry, 0));
 }
 
-async function buildTreeItem(entry, depth) {
+async function buildTreeItem(entry: DirEntry, depth: number): Promise<HTMLElement> {
   const wrap = document.createElement("div");
   const key = normKey(entry.path);
   const row = document.createElement("div");
@@ -303,7 +362,7 @@ async function buildTreeItem(entry, depth) {
   row.oncontextmenu = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    showTreeMenu(e.clientX, e.clientY, entry);
+    void showTreeMenu(e.clientX, e.clientY, entry);
   };
   wrap.appendChild(row);
 
@@ -311,7 +370,7 @@ async function buildTreeItem(entry, depth) {
     let children = state.treeChildren.get(key);
     if (!children) {
       try {
-        children = await invoke("list_dir", { path: entry.path });
+        children = await api.listDir({ path: entry.path });
         state.treeChildren.set(key, children);
       } catch {
         children = [];
@@ -326,33 +385,32 @@ async function buildTreeItem(entry, depth) {
   return wrap;
 }
 
-async function toggleDir(entry) {
+async function toggleDir(entry: DirEntry): Promise<void> {
   const key = normKey(entry.path);
   if (state.expanded.has(key)) {
     state.expanded.delete(key);
   } else {
     state.expanded.add(key);
     if (!state.treeChildren.has(key)) {
-      state.treeChildren.set(key, await invoke("list_dir", { path: entry.path }));
+      state.treeChildren.set(key, await api.listDir({ path: entry.path }));
     }
   }
   await renderTree();
 }
 
-function selectedDirForNew() {
+function selectedDirForNew(): string | null {
   if (!state.rootPath) return null;
-  // If a file is open and inside workspace, create next to it by default? Use root for predictability.
   return state.rootPath;
 }
 
-async function newFileFlow(parentDir = null) {
+async function newFileFlow(parentDir: string | null = null): Promise<void> {
   if (!state.rootPath) await openFolderFlow(false);
   const parent = parentDir || state.rootPath;
   if (!parent) { toast("Open a folder first", true); return; }
   const name = await showPrompt("New File Name (e.g. script.py)");
   if (!name) return;
   try {
-    const created = await invoke("create_file", { parent_dir: parent, name });
+    const created = await api.createFile({ parent_dir: parent, name });
     state.expanded.add(normKey(parent));
     await refreshTree();
     await openFile(created.path);
@@ -361,14 +419,14 @@ async function newFileFlow(parentDir = null) {
   }
 }
 
-async function newFolderFlow(parentDir = null) {
+async function newFolderFlow(parentDir: string | null = null): Promise<void> {
   if (!state.rootPath) await openFolderFlow(false);
   const parent = parentDir || state.rootPath;
   if (!parent) { toast("Open a folder first", true); return; }
   const name = await showPrompt("New Folder Name");
   if (!name) return;
   try {
-    await invoke("create_dir", { parent_dir: parent, name });
+    await api.createDir({ parent_dir: parent, name });
     state.expanded.add(normKey(parent));
     await refreshTree();
   } catch (err) {
@@ -376,10 +434,10 @@ async function newFolderFlow(parentDir = null) {
   }
 }
 
-async function showTreeMenu(x, y, entry) {
+async function showTreeMenu(x: number, y: number, entry: DirEntry): Promise<void> {
   const baseDir = entry.is_dir ? entry.path : dirName(entry.path);
   const isRoot = normKey(entry.path) === normKey(state.rootPath || "");
-  const items = [
+  const items: Array<{ id: string; label: string } | null> = [
     { id: "new-file", label: "New File Here…" },
     { id: "new-folder", label: "New Folder Here…" },
     null,
@@ -388,7 +446,7 @@ async function showTreeMenu(x, y, entry) {
   if (!isRoot) items.push(null, { id: "delete", label: "Delete" });
   items.push(null, { id: "copy-path", label: "Copy Path" });
 
-  let picked = null;
+  let picked: string | null = null;
   try {
     picked = await menu.popup(items, { x, y });
   } catch (err) {
@@ -406,7 +464,7 @@ async function showTreeMenu(x, y, entry) {
       if (!(await confirmUnsavedAction())) return;
       const name = await showPrompt("Rename to", entry.name);
       if (!name || name === entry.name) return;
-      const res = await invoke("rename_path", { path: entry.path, new_name: name });
+      const res = await api.renamePath({ path: entry.path, new_name: name });
       if (state.currentFile?.path && normKey(state.currentFile.path) === normKey(entry.path)) {
         await openFile(res.path);
       }
@@ -421,7 +479,7 @@ async function showTreeMenu(x, y, entry) {
         ],
       });
       if (answer !== "delete") return;
-      await invoke("delete_path", { path: entry.path });
+      await api.deletePath({ path: entry.path });
       await refreshTree();
     } else if (picked === "copy-path") {
       await clipboard.writeText(entry.path);
@@ -432,34 +490,34 @@ async function showTreeMenu(x, y, entry) {
 }
 
 // ---------------- Single-file editor ----------------
-function syncNativeMenuState() {
+function syncNativeMenuState(): void {
   const hasFile = Boolean(state.currentFile);
-  menu.setEnabled("save", hasFile).catch(() => {});
-  menu.setEnabled("save-as", hasFile).catch(() => {});
-  menu.setEnabled("close-file", hasFile).catch(() => {});
-  menu.setChecked("toggle-wrap", state.wordWrap).catch(() => {});
-  menu.setChecked("toggle-minimap", state.minimapOn).catch(() => {});
-  menu.setChecked("zen", state.zenMode).catch(() => {});
+  void menu.setEnabled("save", hasFile).catch(() => {});
+  void menu.setEnabled("save-as", hasFile).catch(() => {});
+  void menu.setEnabled("close-file", hasFile).catch(() => {});
+  void menu.setChecked("toggle-wrap", state.wordWrap).catch(() => {});
+  void menu.setChecked("toggle-minimap", state.minimapOn).catch(() => {});
+  void menu.setChecked("zen", state.zenMode).catch(() => {});
 }
 
-function updateWindowTitle() {
+function updateWindowTitle(): void {
   const cur = state.currentFile;
   const dirty = cur?.dirty ? "• " : "";
   const name = cur ? cur.name : "mini-VS";
   const title = cur ? `${dirty}${name} - mini-VS` : "mini-VS";
   document.title = title;
-  currentWin.setTitle(title).catch(() => {});
+  void currentWin.setTitle(title).catch(() => {});
   $("status-file").textContent = cur ? (cur.path || cur.name) + (cur.dirty ? " (unsaved)" : "") : "No file open";
   syncNativeMenuState();
 }
 
-function showWelcomeIfNeeded() {
+function showWelcomeIfNeeded(): void {
   const hasModel = Boolean(state.currentFile);
   $("welcome").classList.toggle("hidden", hasModel);
   $("editor-host").classList.toggle("hidden", !hasModel);
 }
 
-function promptUnsavedChoice(fileName) {
+function promptUnsavedChoice(fileName: string): Promise<string | null> {
   return showChoiceModal({
     title: "Unsaved Changes",
     message: `"${fileName}" has unsaved changes.`,
@@ -471,7 +529,7 @@ function promptUnsavedChoice(fileName) {
   });
 }
 
-async function confirmUnsavedAction() {
+async function confirmUnsavedAction(): Promise<boolean> {
   const cur = state.currentFile;
   if (!cur || !cur.dirty) return true;
   const choice = await promptUnsavedChoice(cur.name);
@@ -485,7 +543,7 @@ async function confirmUnsavedAction() {
   return false;
 }
 
-async function openFile(path, line = null, column = 1) {
+async function openFile(path: string, line: number | null = null, column = 1): Promise<boolean> {
   if (state.currentFile?.path && normKey(state.currentFile.path) === normKey(path)) {
     editor.focus();
     if (line != null) revealAt(line, column);
@@ -493,13 +551,13 @@ async function openFile(path, line = null, column = 1) {
   }
   try {
     if (!(await confirmUnsavedAction())) return false;
-    const info = await readFileTyped(path);
+    const info = await api.readFile({ path });
     if (state.currentFile?.model && !state.currentFile.model.isDisposed()) {
       state.currentFile.model.dispose();
     }
     const language = langForPath(info.path);
     const model = monaco.editor.createModel(info.content, language, monaco.Uri.file(info.path));
-    const cur = {
+    const cur: OpenFileState = {
       path: info.path,
       name: info.name,
       mtime: info.mtime,
@@ -514,7 +572,7 @@ async function openFile(path, line = null, column = 1) {
       if (dirty !== cur.dirty) {
         cur.dirty = dirty;
         updateWindowTitle();
-        renderTree();
+        void renderTree();
       }
     });
     state.currentFile = cur;
@@ -524,7 +582,7 @@ async function openFile(path, line = null, column = 1) {
     $("status-lang").textContent = LANG_LABEL[language] || language;
     editor.focus();
     if (line != null) revealAt(line, column);
-    renderTree();
+    void renderTree();
     setStatus(`Opened ${info.name}`);
     return true;
   } catch (err) {
@@ -533,13 +591,13 @@ async function openFile(path, line = null, column = 1) {
   }
 }
 
-function revealAt(line, column) {
+function revealAt(line: number, column: number): void {
   editor.revealLineInCenter(line);
   editor.setPosition({ lineNumber: line, column: column || 1 });
   editor.focus();
 }
 
-async function closeCurrentFile() {
+async function closeCurrentFile(): Promise<boolean> {
   if (!(await confirmUnsavedAction())) return false;
   if (state.currentFile?.model && !state.currentFile.model.isDisposed()) state.currentFile.model.dispose();
   state.currentFile = null;
@@ -547,22 +605,22 @@ async function closeCurrentFile() {
   showWelcomeIfNeeded();
   updateWindowTitle();
   $("status-lang").textContent = "Plain Text";
-  renderTree();
+  void renderTree();
   return true;
 }
 
-async function saveCurrent(force = false) {
+async function saveCurrent(force = false): Promise<boolean> {
   const cur = state.currentFile;
   if (!cur) return false;
   if (cur.isUntitled) return saveAsCurrent();
   if (!cur.dirty && !force) { setStatus("No changes to save"); return true; }
   try {
-    const res = await writeFileTyped(
-      cur.path,
-      cur.model.getValue(),
-      cur.mtime,
-      Boolean(force),
-    );
+    const res = await api.writeFile({
+      path: cur.path,
+      content: cur.model.getValue(),
+      expected_mtime: cur.mtime,
+      force: Boolean(force),
+    });
     cur.mtime = res.mtime;
     cur.savedVersionId = cur.model.getAlternativeVersionId();
     cur.dirty = false;
@@ -588,15 +646,15 @@ async function saveCurrent(force = false) {
   }
 }
 
-async function saveAsCurrent() {
+async function saveAsCurrent(): Promise<boolean> {
   const cur = state.currentFile;
   if (!cur) return false;
   try {
     const defaultPath = cur.path || (state.rootPath ? `${state.rootPath}\\untitled.py` : undefined);
     const chosen = await dialogs.saveFile({ title: "Save As", defaultPath });
     if (!chosen) return false;
-    await invoke("allow_paths", { paths: [chosen] });
-    const res = await writeFileTyped(chosen, cur.model.getValue(), null, true);
+    await api.allowPaths({ paths: [chosen] });
+    const res = await api.writeFile({ path: chosen, content: cur.model.getValue(), force: true });
     cur.path = res.path || chosen;
     cur.name = baseName(cur.path);
     cur.mtime = res.mtime;
@@ -613,13 +671,13 @@ async function saveAsCurrent() {
   }
 }
 
-async function openFolderFlow(openFirst = true) {
+async function openFolderFlow(openFirst = true): Promise<void> {
   try {
     const dir = await dialogs.pickDirectory({ title: "Open Folder" });
     if (!dir) return;
     await setWorkspace(dir);
-    if (openFirst && !state.currentFile) {
-      const all = await invoke("list_all_files", { path: state.rootPath, max_files: 100 });
+    if (openFirst && !state.currentFile && state.rootPath) {
+      const all = await api.listAllFiles({ path: state.rootPath, max_files: 100 });
       const first = all.find((p) => p.endsWith(".py")) || all[0];
       if (first) await openFile(first);
     }
@@ -628,43 +686,45 @@ async function openFolderFlow(openFirst = true) {
   }
 }
 
-async function openFileFlow() {
+async function openFileFlow(): Promise<void> {
   try {
     const file = await dialogs.openFile({ title: "Open File" });
     if (!file) return;
-    await invoke("allow_paths", { paths: [file] });
+    await api.allowPaths({ paths: [file] });
     await openFile(file);
   } catch (err) {
     toast(`Open File failed: ${formatError(err)}`, true);
   }
 }
 
-function toggleWordWrap() {
+function toggleWordWrap(): void {
   state.wordWrap = !state.wordWrap;
   editor.updateOptions({ wordWrap: state.wordWrap ? "on" : "off" });
   syncNativeMenuState();
 }
 
-function toggleMinimap() {
+function toggleMinimap(): void {
   state.minimapOn = !state.minimapOn;
   editor.updateOptions({ minimap: { enabled: state.minimapOn } });
   syncNativeMenuState();
 }
 
-function toggleZenMode() {
+function toggleZenMode(): void {
   state.zenMode = !state.zenMode;
-  document.querySelector(".status-bar").classList.toggle("hidden", state.zenMode);
+  document.querySelector(".status-bar")?.classList.toggle("hidden", state.zenMode);
   $("sidebar").classList.toggle("hidden", state.zenMode);
   syncNativeMenuState();
 }
 
-async function requestAppQuit() {
+async function requestAppQuit(): Promise<boolean> {
   if (!(await confirmUnsavedAction())) return false;
   await currentWin.close({ force: true });
   return true;
 }
 
-const MENU_ACTIONS = {
+type MenuActionFn = () => unknown;
+
+const MENU_ACTIONS: Record<string, MenuActionFn> = {
   "open-file": () => openFileFlow(),
   "open-folder": () => openFolderFlow(true),
   "new-file": () => newFileFlow(),
@@ -682,13 +742,21 @@ const MENU_ACTIONS = {
   "check-updates": () => updater.openWindow(),
   about: () => showChoiceModal({
     title: "About mini-VS",
-    message: `mini-VS ${state.appVersion || "0.1.0"} — file tree editor built with pywing ${state.pywingVersion || "0.1.2"} and Monaco.`,
+    message: `mini-VS ${state.appVersion || "0.1.0"} — file tree editor built with pywing ${state.pywingVersion || "0.1.4"} and Monaco.`,
     choices: [{ label: "OK", value: "ok", primary: true, autofocus: true }],
   }),
+  commands: () => openQuickOpen(true),
+  "quick-open": () => openQuickOpen(false),
 };
 
 // ---------------- Quick Open & Command Palette ----------------
-const PALETTE_COMMANDS = [
+interface PaletteCommand {
+  title: string;
+  sub: string;
+  run: () => unknown;
+}
+
+const PALETTE_COMMANDS: PaletteCommand[] = [
   { title: "Open File…", sub: "Ctrl+O", run: () => openFileFlow() },
   { title: "Open Folder…", sub: "Ctrl+Shift+O", run: () => openFolderFlow(true) },
   { title: "New File in Workspace…", sub: "", run: () => newFileFlow() },
@@ -704,13 +772,13 @@ const PALETTE_COMMANDS = [
   { title: "Quit mini-VS", sub: "Ctrl+Q", run: () => requestAppQuit() },
 ];
 
-function runFindInEditor() {
+function runFindInEditor(): void {
   editor.focus();
   const action = editor.getAction("actions.find");
-  if (action) action.run();
+  if (action) void action.run();
 }
 
-function fuzzyScore(query, text) {
+function fuzzyScore(query: string, text: string): number {
   const q = query.toLowerCase().trim();
   const t = text.toLowerCase();
   if (!q) return 1;
@@ -721,12 +789,18 @@ function fuzzyScore(query, text) {
   return qi === q.length ? 500 - t.length * 0.05 : -1;
 }
 
-let quickFiltered = [];
+interface QuickItem {
+  name: string;
+  sub: string;
+  run: () => unknown;
+}
+
+let quickFiltered: QuickItem[] = [];
 let quickIndex = 0;
 
-async function openQuickOpen(commandMode = false) {
+async function openQuickOpen(commandMode = false): Promise<void> {
   if (!commandMode && !state.allFilesLoaded) await refreshQuickFiles();
-  const input = $("quick-open-input");
+  const input = input$("quick-open-input");
   input.value = commandMode ? ">" : "";
   input.placeholder = "Type file name to open (type > for commands)";
   $("quick-open").classList.remove("hidden");
@@ -738,29 +812,27 @@ async function openQuickOpen(commandMode = false) {
   }, 10);
 }
 
-async function refreshQuickFiles() {
+async function refreshQuickFiles(): Promise<void> {
   if (!state.rootPath) {
     state.allFiles = [];
     state.allFilesLoaded = true;
     return;
   }
   try {
-    state.allFiles = await invoke("list_all_files", { path: state.rootPath, max_files: 5000 });
+    state.allFiles = await api.listAllFiles({ path: state.rootPath, max_files: 5000 });
   } catch {
     state.allFiles = [];
   }
   state.allFilesLoaded = true;
 }
-state.allFiles = [];
-state.allFilesLoaded = false;
 
-function closeQuickOpen() {
+function closeQuickOpen(): void {
   $("quick-open").classList.add("hidden");
   editor.focus();
 }
 
-function renderQuick() {
-  const raw = $("quick-open-input").value;
+function renderQuick(): void {
+  const raw = input$("quick-open-input").value;
   const isCmd = raw.startsWith(">");
   const q = isCmd ? raw.slice(1).trim() : raw.trim();
   if (isCmd) {
@@ -800,25 +872,25 @@ function renderQuick() {
       s.textContent = item.sub;
       row.appendChild(s);
     }
-    row.onclick = () => { closeQuickOpen(); item.run(); };
+    row.onclick = () => { closeQuickOpen(); void item.run(); };
     list.appendChild(row);
   });
 }
 
-function moveQuick(delta) {
+function moveQuick(delta: number): void {
   if (!quickFiltered.length) return;
   quickIndex = (quickIndex + delta + quickFiltered.length) % quickFiltered.length;
-  [...$("quick-open-list").children].forEach((el, i) => el.classList.toggle("active", i === quickIndex));
+  Array.from($("quick-open-list").children).forEach((el, i) => el.classList.toggle("active", i === quickIndex));
 }
 
-function execQuick() {
+function execQuick(): void {
   const item = quickFiltered[quickIndex];
   if (!item) return;
   closeQuickOpen();
-  item.run();
+  void item.run();
 }
 
-const quickInput = $("quick-open-input");
+const quickInput = input$("quick-open-input");
 quickInput.addEventListener("input", renderQuick);
 quickInput.addEventListener("keydown", (e) => {
   e.stopPropagation();
@@ -827,11 +899,9 @@ quickInput.addEventListener("keydown", (e) => {
   else if (e.key === "Enter") { e.preventDefault(); execQuick(); }
   else if (e.key === "Escape") { e.preventDefault(); closeQuickOpen(); }
 });
-$("quick-open").addEventListener("mousedown", (e) => { if (e.target.id === "quick-open") closeQuickOpen(); });
+$("quick-open").addEventListener("mousedown", (e) => { if ((e.target as HTMLElement).id === "quick-open") closeQuickOpen(); });
 
-// pywing 0.1.1 disables WebView2 browser accelerators by default outside debug mode;
-// handle app shortcuts once in capture phase without manual print/reload hacks.
-function handleDesktopShortcut(e) {
+function handleDesktopShortcut(e: KeyboardEvent): void {
   if (e.key === "Escape" && !$("quick-open").classList.contains("hidden")) {
     e.preventDefault();
     e.stopPropagation();
@@ -849,31 +919,31 @@ function handleDesktopShortcut(e) {
 
   if (ctrl && e.shiftKey && key === "p") {
     e.preventDefault(); e.stopPropagation();
-    openQuickOpen(true);
+    void openQuickOpen(true);
   } else if (ctrl && !e.shiftKey && key === "p") {
     e.preventDefault(); e.stopPropagation();
-    openQuickOpen(false);
+    void openQuickOpen(false);
   } else if (ctrl && !e.shiftKey && key === "f") {
     e.preventDefault(); e.stopPropagation();
     runFindInEditor();
   } else if (ctrl && !e.shiftKey && key === "s") {
     e.preventDefault(); e.stopPropagation();
-    saveCurrent();
+    void saveCurrent();
   } else if (ctrl && e.shiftKey && key === "s") {
     e.preventDefault(); e.stopPropagation();
-    saveAsCurrent();
+    void saveAsCurrent();
   } else if (ctrl && e.shiftKey && key === "o") {
     e.preventDefault(); e.stopPropagation();
-    openFolderFlow(true);
+    void openFolderFlow(true);
   } else if (ctrl && !e.shiftKey && key === "o") {
     e.preventDefault(); e.stopPropagation();
-    openFileFlow();
+    void openFileFlow();
   } else if (ctrl && !e.shiftKey && key === "w") {
     e.preventDefault(); e.stopPropagation();
-    closeCurrentFile();
+    void closeCurrentFile();
   } else if (ctrl && !e.shiftKey && key === "q") {
     e.preventDefault(); e.stopPropagation();
-    requestAppQuit();
+    void requestAppQuit();
   } else if (e.key === "F11") {
     e.preventDefault(); e.stopPropagation();
     toggleZenMode();
@@ -881,68 +951,71 @@ function handleDesktopShortcut(e) {
 }
 window.addEventListener("keydown", handleDesktopShortcut, true);
 
-MENU_ACTIONS.commands = () => openQuickOpen(true);
-MENU_ACTIONS["quick-open"] = () => openQuickOpen(false);
-
 editor.onDidChangeCursorPosition((ev) => {
   $("status-pos").textContent = `Ln ${ev.position.lineNumber}, Col ${ev.position.column}`;
 });
 
-$("btn-open-folder").onclick = () => openFolderFlow(true);
-$("welcome-open-folder").onclick = () => openFolderFlow(true);
-$("welcome-open-file").onclick = () => openFileFlow();
-$("btn-new-file").onclick = () => newFileFlow();
-$("btn-new-folder").onclick = () => newFolderFlow();
-$("btn-refresh-tree").onclick = () => refreshTree();
+$("btn-open-folder").onclick = () => void openFolderFlow(true);
+$("welcome-open-folder").onclick = () => void openFolderFlow(true);
+$("welcome-open-file").onclick = () => void openFileFlow();
+$("btn-new-file").onclick = () => void newFileFlow();
+$("btn-new-folder").onclick = () => void newFolderFlow();
+$("btn-refresh-tree").onclick = () => void refreshTree();
 
-async function boot() {
+declare global {
+  interface Window {
+    __minivs?: unknown;
+  }
+}
+
+async function boot(): Promise<void> {
   showWelcomeIfNeeded();
   try {
     await whenBridgeReady(15000);
     state.bridgeReady = true;
     setStatus("Ready");
-    const info = await invoke("app_info", {});
+    const info = await api.appInfo();
     state.pywingVersion = info.pywing;
-    state.appVersion = info.version || "0.1.0";
+    state.appVersion = info.version || "0.1.2";
     $("welcome-meta").textContent = `pywing ${info.pywing} · Python ${info.python} · ${info.os}${info.frozen ? " (packaged)" : " (dev)"}`;
     syncNativeMenuState();
 
-    window.__minivs = { state, openFile, saveCurrent, setWorkspace, invoke, editor, requestAppQuit };
+    window.__minivs = { state, openFile, saveCurrent, setWorkspace, editor, requestAppQuit };
 
     let closePromptOpen = false;
     await listen("close-requested", (event) => {
-      if (!state.currentFile?.dirty) return; // clean: bridge auto-confirms close
-      event.preventDefault(); // synchronous: keep window open for our HTML modal
+      if (!state.currentFile?.dirty) return;
+      event.preventDefault();
       if (closePromptOpen) return;
       closePromptOpen = true;
       requestAppQuit()
-        .catch((err) => toast(formatError(err), true))
+        .catch((err: unknown) => toast(formatError(err), true))
         .finally(() => { closePromptOpen = false; });
     });
 
-    onMiniMenu((action) => {
-      const fn = MENU_ACTIONS[action];
+    events.miniMenu.on((payload) => {
+      const fn = MENU_ACTIONS[payload.action];
       if (fn) {
-        try { fn(); } catch (err) { toast(formatError(err), true); }
+        try { void fn(); } catch (err) { toast(formatError(err), true); }
       }
     });
 
     // Auto-refresh the file tree on filesystem events from watchdog.
-    let refreshTimer = null;
-    onMiniFsChanged(() => {
-      clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => refreshTree(), 150);
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    events.miniFsChanged.on(() => {
+      if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => void refreshTree(), 150);
     });
 
     try {
-      const start = await invoke("startup_target", {});
+      const start = await api.startupTarget();
       if (start?.kind === "dir") {
         await setWorkspace(start.path);
-        const all = await invoke("list_all_files", { path: start.path, max_files: 300 });
+        const all = await api.listAllFiles({ path: start.path, max_files: 300 });
         const first = all.find((p) => p.endsWith(".py")) || all[0];
         if (first) await openFile(first);
       } else if (start?.kind === "file") {
-        try { await setWorkspace(start.parent); } catch {}
+        try { await setWorkspace(start.parent); } catch { /* parent optional best-effort */ }
         await openFile(start.path);
       } else {
         const last = localStorage.getItem("minivs:workspace");
@@ -959,4 +1032,4 @@ async function boot() {
   }
 }
 
-boot();
+void boot();
