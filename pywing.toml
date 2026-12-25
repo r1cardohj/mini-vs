@@ -18,6 +18,13 @@ clipboard = true
 # [security]
 # remote_origins = ["https://app.example.com"]
 
+[plugins.updater]
+url = "https://github.com/r1cardohj/mini-vs/releases/latest/download/"
+public_key = "k9YIx/AoBVP3pBmp604CReR+QQtyqhzgEBPanXUldIE="
+channel = "stable"
+auto_check = true
+check_interval_hours = 24
+
 [build]
 output = "dist"
 files = ["pywing.toml", "src-pywing/**", "dist-frontend/**"]

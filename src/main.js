@@ -23,7 +23,7 @@ import "monaco-editor/esm/vs/basic-languages/dockerfile/dockerfile.contribution.
 import "monaco-editor/esm/vs/basic-languages/ini/ini.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/powershell/powershell.contribution.js";
 
-import { invoke, listen, whenBridgeReady, dialogs, clipboard, menu, getCurrentWindow } from "@pywing/api";
+import { invoke, listen, whenBridgeReady, dialogs, clipboard, menu, getCurrentWindow, updater } from "@pywing/api";
 
 const currentWin = getCurrentWindow();
 
@@ -678,9 +678,10 @@ const MENU_ACTIONS = {
   "toggle-wrap": () => toggleWordWrap(),
   "toggle-minimap": () => toggleMinimap(),
   zen: () => toggleZenMode(),
+  "check-updates": () => updater.openWindow(),
   about: () => showChoiceModal({
     title: "About mini-VS",
-    message: `mini-VS — file tree editor built with pywing ${state.pywingVersion || "0.1.1"} and Monaco.`,
+    message: `mini-VS ${state.appVersion || "0.1.0"} — file tree editor built with pywing ${state.pywingVersion || "0.1.2"} and Monaco.`,
     choices: [{ label: "OK", value: "ok", primary: true, autofocus: true }],
   }),
 };
@@ -698,6 +699,7 @@ const PALETTE_COMMANDS = [
   { title: "Toggle Minimap", sub: "", run: () => toggleMinimap() },
   { title: "Toggle Zen Mode", sub: "F11", run: () => toggleZenMode() },
   { title: "Close Current File", sub: "Ctrl+W", run: () => closeCurrentFile() },
+  { title: "Check for Updates…", sub: "", run: () => updater.openWindow() },
   { title: "Quit mini-VS", sub: "Ctrl+Q", run: () => requestAppQuit() },
 ];
 
@@ -900,6 +902,7 @@ async function boot() {
     setStatus("Ready");
     const info = await invoke("app_info", {});
     state.pywingVersion = info.pywing;
+    state.appVersion = info.version || "0.1.0";
     $("welcome-meta").textContent = `pywing ${info.pywing} · Python ${info.python} · ${info.os}${info.frozen ? " (packaged)" : " (dev)"}`;
     syncNativeMenuState();
 

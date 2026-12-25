@@ -1,8 +1,8 @@
 # mini-VS
 
-A clean, lightweight code editor built with **pywing `0.1.1`** (Python backend + system WebView2) and **Monaco Editor** (Vite frontend).
+A clean, lightweight code editor built with **pywing `0.1.2`** (Python backend + system WebView2) and **Monaco Editor** (Vite frontend).
 
-Everything is installed from the published packages on **PyPI** (`pywing==0.1.1`) and **npm** (`@pywing/api@0.1.1`) — no framework source checkout or local path dependency required.
+Everything is installed from the published packages on **PyPI** (`pywing==0.1.2`) and **npm** (`@pywing/api@0.1.2`) — no framework source checkout or local path dependency required.
 
 ## Features
 
@@ -13,7 +13,8 @@ Everything is installed from the published packages on **PyPI** (`pywing==0.1.1`
 - **Native file dialogs**: Open File, Open Folder, and Save As via pywing's `dialogs` plugin; Save As works outside the current workspace too.
 - **Quick Open & Command Palette**: `Ctrl+P` fuzzy file search (`>` switches to command mode) and `Ctrl+Shift+P` command palette.
 - **Safe file handling via pywing's `fs` plugin**: `WorkspaceService` delegates containment, binary/UTF-8 checks, directory metadata, atomic temp-file writes with `expected_mtime` conflict detection, `mkdir` and recursive `delete` to `pywing.plugins.fs.FsPlugin` instances instead of hand-rolled file I/O. Because `FsPlugin` roots are fixed at construction, each opened workspace root gets its own sandbox instance; files chosen via native open/save dialogs are matched by an exact path allowlist before delegating. The `fs` plugin is intentionally not exposed as `plugin:fs` IPC commands so frontend code cannot widen roots or the allowlist.
-- **WebView2 browser shortcuts off by default**: pywing 0.1.1 disables browser accelerators (print, native find, reload) natively outside debug mode, so mini-VS does not need page-level `Ctrl+R` / `F5` workarounds.
+- **WebView2 browser shortcuts off by default**: pywing 0.1.2 disables browser accelerators (print, native find, reload) natively outside debug mode, so mini-VS does not need page-level `Ctrl+R` / `F5` workarounds.
+- **Signed automatic updates**: uses pywing's built-in `updater` plugin (`[plugins.updater]` in `pywing.toml`) with Ed25519-signed GitHub Releases manifests, background checks, and the built-in Sparkle-style update window. Open via **Help → Check for Updates…**, Command Palette `Check for Updates…` (calls `updater.openWindow()` from `@pywing/api`), or `plugin:updater|open_window`.
 - **CLI argument**: `mini-vs.exe <folder-or-file>` opens a folder (and its first Python file) or a specific file from the command line.
 
 ## Measured footprint (Windows 11 x64, historical reference measured on `0.1.0rc1`)
@@ -41,7 +42,7 @@ cd mini-vs
 python -m venv .venv
 # Windows: .venv\Scripts\activate
 source .venv/bin/activate  # macOS / Linux
-pip install "pywing==0.1.1"
+pip install "pywing[updater]==0.1.2"
 npm install
 pyw dev
 ```
@@ -60,7 +61,24 @@ pyw build --bundle zip        # ZIP portable archive (Windows/macOS)
 pyw build --bundle installer  # Windows Inno Setup installer (requires Inno Setup 6)
 ```
 
+`pyproject.toml` declares the app version (`project.version`) and `watchdog` dependency so Inno `AppVersion`, signed update manifests, and bundled file-watching stay consistent.
+
 Note: keep test-only dependencies (`pytest` etc.) out of the build virtual environment (install them with uv/pip only when running tests). pywing's fastbuild scans shipped Python sources for imports and prunes unused packages, and keeping `.venv` lean also keeps direct dependency collection clean.
+
+## Releasing with automatic updates
+
+`pywing.toml` configures `[plugins.updater]` with the GitHub Releases directory feed (`https://github.com/r1cardohj/mini-vs/releases/latest/download/`) and the update public key. The signing private key lives **outside the repo** (`PYWING_UPDATE_PRIVATE_KEY` in CI secrets, or `PYWING_UPDATE_PRIVATE_KEY_FILE` locally).
+
+1. Generate keys once with `pyw update-keygen --out-dir ~/.pywing/keys/mini-vs` (already configured in `pywing.toml` and the `PYWING_UPDATE_PRIVATE_KEY` repo secret).
+2. Bump `project.version` in `pyproject.toml` (and add a `## <version>` section to `CHANGELOG.md` for release notes and the update window's notes panel).
+3. Push an annotated tag `v<version>`:
+
+   ```
+   git tag -a v0.1.0 -m "mini-VS 0.1.0"
+   git push origin v0.1.0
+   ```
+
+`.github/workflows/release.yml` builds the Windows Inno installer on a clean `pywing[updater]==0.1.2` environment with `PYWING_UPDATE_REQUIRE_KEY=1`, then runs `pyw update-publish` (uploads installer first and `update-windows-x64.json` last into a draft release, then publishes atomically so `releases/latest/download/` never serves partial files). Packaged apps auto-check on startup (`auto_check = true`) and install in place, relaunching into the new version.
 
 ## Keyboard shortcuts
 
@@ -76,7 +94,7 @@ Note: keep test-only dependencies (`pytest` etc.) out of the build virtual envir
 | Toggle word wrap | `Alt+Z` |
 | Toggle Zen Mode | `F11` |
 
-Outside debug mode, WebView2 browser accelerator keys are disabled by pywing 0.1.1 itself (`browser_accelerator_keys=False`); mini-VS handles application shortcuts in a single capture-phase `keydown` listener.
+Outside debug mode, WebView2 browser accelerator keys are disabled by pywing 0.1.2 itself (`browser_accelerator_keys=False`); mini-VS handles application shortcuts in a single capture-phase `keydown` listener.
 
 ## Backend commands & file API
 
@@ -90,7 +108,7 @@ Outside debug mode, WebView2 browser accelerator keys are disabled by pywing 0.1
 
 ```
 # Use an isolated test environment so .venv stays free of pytest
-uv run --no-project --python 3.12 --with pytest --with pywing==0.1.1 python -m pytest tests -q
+uv run --no-project --python 3.12 --with pytest --with "pywing[updater]==0.1.2" --with watchdog python -m pytest tests -q
 ```
 
 ## License
