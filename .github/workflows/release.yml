@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - name: Create clean build environment (no test deps)
+        shell: bash
+        run: |
+          uv venv .build-venv --python 3.12
+          uv pip install --python .build-venv "pywing[updater]==0.1.2" "watchdog>=3.0"
+      - name: Build signed installer and update manifest
+        shell: bash
+        env:
+          PYWING_UPDATE_PRIVATE_KEY: ${{ secrets.PYWING_UPDATE_PRIVATE_KEY }}
+          PYWING_UPDATE_REQUIRE_KEY: "1"
+        run: ./.build-venv/Scripts/pyw.exe build --bundle installer
+      - name: Publish GitHub Release atomically (installer -> manifest -> publish)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./.build-venv/Scripts/pyw.exe update-publish --repo "${{ github.repository }}" --target-commitish "${{ github.sha }}"

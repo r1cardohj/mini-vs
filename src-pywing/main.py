@@ -92,11 +92,33 @@ def _stop_watcher() -> None:
         _watch_root = None
 
 
+def _app_version() -> str:
+    import json
+    import tomllib
+
+    info_file = ROOT / "updater-info.json"
+    if info_file.is_file():
+        try:
+            data = json.loads(info_file.read_text(encoding="utf-8"))
+            value = data.get("version")
+            if isinstance(value, str) and value:
+                return value
+        except Exception:
+            pass
+    try:
+        data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        value = (data.get("project") or {}).get("version")
+        return str(value) if value else "0.1.0"
+    except Exception:
+        return "0.1.0"
+
+
 @command
 def app_info() -> dict[str, Any]:
     import sys
 
     return {
+        "version": _app_version(),
         "pywing": pywing_version,
         "python": platform.python_version(),
         "os": platform.system(),
@@ -270,7 +292,10 @@ def build_app_menu() -> Menu:
                 "help",
                 "Help",
                 submenu=Menu(
-                    items=(MenuItem("about", "About mini-VS", action=_menu_emit("about")),)
+                    items=(
+                        MenuItem("check-updates", "Check for Updates…", action=_menu_emit("check-updates")),
+                        MenuItem("about", "About mini-VS", action=_menu_emit("about")),
+                    )
                 ),
             ),
         )
