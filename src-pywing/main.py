@@ -9,7 +9,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from pywing import App, Menu, MenuItem, __version__ as pywing_version, command, emit
+from pydantic import BaseModel
+
+from pywing import App, Menu, MenuItem, __version__ as pywing_version, command, emit, typed_event
 from pywing.project import resolve_app_root
 
 from workspace import WorkspaceService
@@ -18,6 +20,32 @@ HERE = Path(__file__).resolve()
 ROOT = resolve_app_root(HERE)
 
 SERVICE = WorkspaceService()
+
+
+class FileContent(BaseModel):
+    path: str
+    name: str
+    content: str
+    size: int
+    mtime: float
+
+
+class WriteResult(BaseModel):
+    path: str
+    size: int
+    mtime: float
+
+
+class MenuActionPayload(BaseModel):
+    action: str
+
+
+class FsChangedPayload(BaseModel):
+    root: str
+
+
+MenuActionEvent = typed_event("mini-menu", MenuActionPayload)
+FsChangedEvent = typed_event("mini-fs-changed", FsChangedPayload)
 
 _observer_lock = threading.Lock()
 _observer: Any = None
@@ -50,7 +78,7 @@ class _WatchHandler:
             if self.timer is not None:
                 self.timer.cancel()
             self.timer = threading.Timer(
-                0.35, lambda: _emit_safe("mini-fs-changed", {"root": str(self.root)})
+                0.35, lambda: MiniFsChangedEvent.emit({"root": str(self.root)})
             )
             self.timer.daemon = True
             self.timer.start()
@@ -169,8 +197,8 @@ def list_all_files(path: str, max_files: int = 3000) -> list[str]:
 
 
 @command
-def read_file(path: str) -> dict[str, Any]:
-    return SERVICE.read_file(path)
+def read_file(path: str) -> FileContent:
+    return FileContent.model_validate(SERVICE.read_file(path))
 
 
 @command
@@ -184,10 +212,10 @@ def write_file(
     content: str,
     expected_mtime: float | None = None,
     force: bool = False,
-) -> dict[str, Any]:
+) -> WriteResult:
     if force:
         expected_mtime = None
-    return SERVICE.write_file(path, content, expected_mtime)
+    return WriteResult.model_validate(SERVICE.write_file(path, content, expected_mtime))
 
 
 @command
@@ -235,7 +263,7 @@ def is_running() -> bool:
 
 def _menu_emit(action: str):
     def _run() -> None:
-        _emit_safe("mini-menu", {"action": action})
+        MenuActionEvent.emit({"action": action})
 
     return _run
 
