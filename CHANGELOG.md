@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- Rewrote the entire frontend from JavaScript to strict TypeScript (`src/main.ts`, strict `tsconfig.json`); `src/main.js` and the hand-written `src/pywing-ipc.ts` wrapper are removed — frontend calls pywing's generated `api` and `events` directly.
+- Added precise `TypedDict` return types and discriminated-union startup targets on Python commands; commands return plain dicts without manual `model_validate` via pywing 0.1.5 return-type auto-validation.
+- Upgraded to pywing 0.1.5 (typed IPC, typed events, automatic `pyw types` generation and return validation).
+
 ## 0.1.2
 
 - Adopt pywing 0.1.3 typed IPC and typed events: file open/save commands use validated Pydantic models, and menu/file-tree events use `typed_event` with generated TypeScript clients (`pyw types`).

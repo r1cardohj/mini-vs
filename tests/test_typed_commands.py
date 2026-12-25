@@ -80,3 +80,40 @@ def test_typed_events_declared_and_emit_validated_payload():
     assert captured[0][1] == {"event": "mini-menu", "payload": {"action": "save"}}
     assert captured[1][1]["event"] == "mini-fs-changed"
     assert "root" in captured[1][1]["payload"]
+
+
+def test_list_dir_typeddict_and_startup_target_union_over_router(tmp_path: Path, monkeypatch):
+    ws = tmp_path / "ws2"
+    ws.mkdir()
+    main.SERVICE.add_root(str(ws))
+    (ws / "a.py").write_bytes(b"print(1)\n")
+    monkeypatch.setattr("sys.argv", ["mini-vs", str(ws)])
+
+    registry = CommandRegistry()
+    registry.register("list_dir", main.list_dir)
+    registry.register("startup_target", main.startup_target)
+    router = IpcRouter(registry)
+
+    listed = router.handle_message({"id": 1, "cmd": "list_dir", "args": {"path": str(ws)}})
+    assert listed["ok"] is True
+    assert isinstance(listed["result"], list) and listed["result"][0]["name"] == "a.py"
+    assert isinstance(listed["result"][0]["is_dir"], bool)
+
+    st = router.handle_message({"id": 2, "cmd": "startup_target", "args": {}})
+    assert st["ok"] is True and st["result"]["kind"] == "dir"
+
+    monkeypatch.setattr("sys.argv", ["mini-vs"])
+    st_none = router.handle_message({"id": 3, "cmd": "startup_target", "args": {}})
+    assert st_none["ok"] is True and st_none["result"] is None
+
+
+def test_return_type_violation_returns_response_validation_error():
+    def broken() -> main.WriteResult:
+        return {"missing": "fields"}  # type: ignore[return-value]
+
+    registry = CommandRegistry()
+    registry.register("broken", broken)
+    router = IpcRouter(registry, debug=True)
+    res = router.handle_message({"id": 1, "cmd": "broken", "args": {}})
+    assert res["ok"] is False and res["code"] == "response_validation_error"
+    assert "details" in res

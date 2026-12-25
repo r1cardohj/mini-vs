@@ -7,7 +7,7 @@ import platform
 import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel
 
@@ -42,6 +42,77 @@ class MenuActionPayload(BaseModel):
 
 class FsChangedPayload(BaseModel):
     root: str
+
+
+class DirEntry(TypedDict):
+    name: str
+    path: str
+    ext: str
+    is_dir: bool
+    size: int
+    mtime: float
+
+
+class CreatedEntry(TypedDict):
+    path: str
+    name: str
+    is_dir: bool
+    ext: str
+
+
+class WorkspaceInfo(TypedDict):
+    root: str
+    roots: list[str]
+    entries: list[DirEntry]
+
+
+class WorkspaceRoots(TypedDict):
+    roots: list[str]
+
+
+class AppInfo(TypedDict):
+    version: str
+    pywing: str
+    python: str
+    os: str
+    frozen: bool
+
+
+class DirTarget(TypedDict):
+    kind: Literal["dir"]
+    path: str
+
+
+class FileTarget(TypedDict):
+    kind: Literal["file"]
+    path: str
+    parent: str
+
+
+class AllowResult(TypedDict):
+    allowed: list[str]
+
+
+class RenameResult(TypedDict):
+    path: str
+    name: str
+
+
+class SearchMatch(TypedDict):
+    path: str
+    name: str
+    line: int
+    column: int
+    preview: str
+
+
+class SearchResult(TypedDict):
+    results: list[SearchMatch]
+    truncated: bool
+
+
+class RunStarted(TypedDict):
+    pid: int
 
 
 MenuActionEvent = typed_event("mini-menu", MenuActionPayload)
@@ -142,7 +213,7 @@ def _app_version() -> str:
 
 
 @command
-def app_info() -> dict[str, Any]:
+def app_info() -> AppInfo:
     import sys
 
     return {
@@ -155,24 +226,24 @@ def app_info() -> dict[str, Any]:
 
 
 @command
-def startup_target() -> dict[str, Any]:
+def startup_target() -> DirTarget | FileTarget | None:
     """Optional file or folder passed on the command line: mini-vs.exe <path>."""
     import sys
 
     args = [a for a in sys.argv[1:] if a and not a.startswith("-")]
     if not args:
-        return {}
+        return None
     target = Path(args[0]).expanduser().resolve()
     if target.is_dir():
         return {"kind": "dir", "path": str(target)}
     if target.is_file():
         SERVICE.allow_files([str(target)])
         return {"kind": "file", "path": str(target), "parent": str(target.parent)}
-    return {}
+    return None
 
 
 @command
-def set_workspace(path: str) -> dict[str, Any]:
+def set_workspace(path: str) -> WorkspaceInfo:
     resolved = SERVICE.add_root(path)
     try:
         _start_watcher(str(resolved))
@@ -182,12 +253,12 @@ def set_workspace(path: str) -> dict[str, Any]:
 
 
 @command
-def get_workspace() -> dict[str, Any]:
+def get_workspace() -> WorkspaceRoots:
     return {"roots": SERVICE.roots()}
 
 
 @command
-def list_dir(path: str) -> list[dict[str, Any]]:
+def list_dir(path: str) -> list[DirEntry]:
     return SERVICE.list_dir(path)
 
 
@@ -198,11 +269,11 @@ def list_all_files(path: str, max_files: int = 3000) -> list[str]:
 
 @command
 def read_file(path: str) -> FileContent:
-    return FileContent.model_validate(SERVICE.read_file(path))
+    return SERVICE.read_file(path)
 
 
 @command
-def allow_paths(paths: list[str]) -> dict[str, Any]:
+def allow_paths(paths: list[str]) -> AllowResult:
     return {"allowed": SERVICE.allow_files(paths)}
 
 
@@ -215,21 +286,21 @@ def write_file(
 ) -> WriteResult:
     if force:
         expected_mtime = None
-    return WriteResult.model_validate(SERVICE.write_file(path, content, expected_mtime))
+    return SERVICE.write_file(path, content, expected_mtime)
 
 
 @command
-def create_file(parent_dir: str, name: str) -> dict[str, Any]:
+def create_file(parent_dir: str, name: str) -> CreatedEntry:
     return SERVICE.create_file(parent_dir, name)
 
 
 @command
-def create_dir(parent_dir: str, name: str) -> dict[str, Any]:
+def create_dir(parent_dir: str, name: str) -> CreatedEntry:
     return SERVICE.create_dir(parent_dir, name)
 
 
 @command
-def rename_path(path: str, new_name: str) -> dict[str, Any]:
+def rename_path(path: str, new_name: str) -> RenameResult:
     return SERVICE.rename_path(path, new_name)
 
 
@@ -242,12 +313,12 @@ def delete_path(path: str) -> bool:
 @command
 def search_files(
     path: str, query: str, case_sensitive: bool = False, max_results: int = 300
-) -> dict[str, Any]:
+) -> SearchResult:
     return SERVICE.search_files(path, query, case_sensitive, max_results)
 
 
 @command
-def run_python(path: str) -> dict[str, Any]:
+def run_python(path: str) -> RunStarted:
     return SERVICE.run_python(path, _emit_safe)
 
 

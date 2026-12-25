@@ -2,6 +2,39 @@
 // Re-run `pyw types` after changing @command signatures or typed_event declarations, or run `pyw types --check` in CI.
 import { event, invoke } from "@pywing/api";
 
+export type AllowResult = {
+  allowed: Array<string>;
+};
+
+export type AppInfo = {
+  version: string;
+  pywing: string;
+  python: string;
+  os: string;
+  frozen: boolean;
+};
+
+export type CreatedEntry = {
+  path: string;
+  name: string;
+  is_dir: boolean;
+  ext: string;
+};
+
+export type DirEntry = {
+  name: string;
+  path: string;
+  ext: string;
+  is_dir: boolean;
+  size: number;
+  mtime: number;
+};
+
+export type DirTarget = {
+  kind: "dir";
+  path: string;
+};
+
 export type FileContent = {
   path: string;
   name: string;
@@ -10,12 +43,50 @@ export type FileContent = {
   mtime: number;
 };
 
+export type FileTarget = {
+  kind: "file";
+  path: string;
+  parent: string;
+};
+
 export type FsChangedPayload = {
   root: string;
 };
 
 export type MenuActionPayload = {
   action: string;
+};
+
+export type RenameResult = {
+  path: string;
+  name: string;
+};
+
+export type RunStarted = {
+  pid: number;
+};
+
+export type SearchMatch = {
+  path: string;
+  name: string;
+  line: number;
+  column: number;
+  preview: string;
+};
+
+export type SearchResult = {
+  results: Array<SearchMatch>;
+  truncated: boolean;
+};
+
+export type WorkspaceInfo = {
+  root: string;
+  roots: Array<string>;
+  entries: Array<DirEntry>;
+};
+
+export type WorkspaceRoots = {
+  roots: Array<string>;
 };
 
 export type WriteResult = {
@@ -27,20 +98,20 @@ export type WriteResult = {
 export type PywingCommandMap = {
   "allow_paths": { args: {
     paths: Array<string>;
-  }; result: Record<string, unknown> };
-  "app_info": { args: Record<string, never>; result: Record<string, unknown> };
+  }; result: AllowResult };
+  "app_info": { args: Record<string, never>; result: AppInfo };
   "create_dir": { args: {
     parent_dir: string;
     name: string;
-  }; result: Record<string, unknown> };
+  }; result: CreatedEntry };
   "create_file": { args: {
     parent_dir: string;
     name: string;
-  }; result: Record<string, unknown> };
+  }; result: CreatedEntry };
   "delete_path": { args: {
     path: string;
   }; result: boolean };
-  "get_workspace": { args: Record<string, never>; result: Record<string, unknown> };
+  "get_workspace": { args: Record<string, never>; result: WorkspaceRoots };
   "is_running": { args: Record<string, never>; result: boolean };
   "list_all_files": { args: {
     path: string;
@@ -48,27 +119,27 @@ export type PywingCommandMap = {
   }; result: Array<string> };
   "list_dir": { args: {
     path: string;
-  }; result: Array<Record<string, unknown>> };
+  }; result: Array<DirEntry> };
   "read_file": { args: {
     path: string;
   }; result: FileContent };
   "rename_path": { args: {
     path: string;
     new_name: string;
-  }; result: Record<string, unknown> };
+  }; result: RenameResult };
   "run_python": { args: {
     path: string;
-  }; result: Record<string, unknown> };
+  }; result: RunStarted };
   "search_files": { args: {
     path: string;
     query: string;
     case_sensitive?: boolean;
     max_results?: number;
-  }; result: Record<string, unknown> };
+  }; result: SearchResult };
   "set_workspace": { args: {
     path: string;
-  }; result: Record<string, unknown> };
-  "startup_target": { args: Record<string, never>; result: Record<string, unknown> };
+  }; result: WorkspaceInfo };
+  "startup_target": { args: Record<string, never>; result: DirTarget | FileTarget | null };
   "stop_run": { args: Record<string, never>; result: boolean };
   "write_file": { args: {
     path: string;
@@ -81,20 +152,20 @@ export type PywingCommandMap = {
 export const api = {
   allowPaths: (args: {
     paths: Array<string>;
-  }) => invoke<Record<string, unknown>>("allow_paths", args),
-  appInfo: () => invoke<Record<string, unknown>>("app_info"),
+  }) => invoke<AllowResult>("allow_paths", args),
+  appInfo: () => invoke<AppInfo>("app_info"),
   createDir: (args: {
     parent_dir: string;
     name: string;
-  }) => invoke<Record<string, unknown>>("create_dir", args),
+  }) => invoke<CreatedEntry>("create_dir", args),
   createFile: (args: {
     parent_dir: string;
     name: string;
-  }) => invoke<Record<string, unknown>>("create_file", args),
+  }) => invoke<CreatedEntry>("create_file", args),
   deletePath: (args: {
     path: string;
   }) => invoke<boolean>("delete_path", args),
-  getWorkspace: () => invoke<Record<string, unknown>>("get_workspace"),
+  getWorkspace: () => invoke<WorkspaceRoots>("get_workspace"),
   isRunning: () => invoke<boolean>("is_running"),
   listAllFiles: (args: {
     path: string;
@@ -102,27 +173,27 @@ export const api = {
   }) => invoke<Array<string>>("list_all_files", args),
   listDir: (args: {
     path: string;
-  }) => invoke<Array<Record<string, unknown>>>("list_dir", args),
+  }) => invoke<Array<DirEntry>>("list_dir", args),
   readFile: (args: {
     path: string;
   }) => invoke<FileContent>("read_file", args),
   renamePath: (args: {
     path: string;
     new_name: string;
-  }) => invoke<Record<string, unknown>>("rename_path", args),
+  }) => invoke<RenameResult>("rename_path", args),
   runPython: (args: {
     path: string;
-  }) => invoke<Record<string, unknown>>("run_python", args),
+  }) => invoke<RunStarted>("run_python", args),
   searchFiles: (args: {
     path: string;
     query: string;
     case_sensitive?: boolean;
     max_results?: number;
-  }) => invoke<Record<string, unknown>>("search_files", args),
+  }) => invoke<SearchResult>("search_files", args),
   setWorkspace: (args: {
     path: string;
-  }) => invoke<Record<string, unknown>>("set_workspace", args),
-  startupTarget: () => invoke<Record<string, unknown>>("startup_target"),
+  }) => invoke<WorkspaceInfo>("set_workspace", args),
+  startupTarget: () => invoke<DirTarget | FileTarget | null>("startup_target"),
   stopRun: () => invoke<boolean>("stop_run"),
   writeFile: (args: {
     path: string;
